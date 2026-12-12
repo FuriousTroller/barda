@@ -1,0 +1,22 @@
+{
+  "$schema": "../gen/schemas/desktop-schema.json",
+  "identifier": "default",
+  "description": "Allow the main Gemini window access to core Tauri IPC and app commands.",
+  "windows": ["main"],
+  "remote": {
+    "urls": [
+      "https://gemini.google.com/*",
+      "https://gemini.google.com"
+    ]
+  },
+  "permissions": [
+    "core:default",
+    "allow-toggle-devtools",
+    "allow-get-ui-prefs",
+    "allow-save-ui-prefs",
+    "allow-get-linux-dmabuf-disabled",
+    "allow-set-linux-dmabuf-disabled",
+    "allow-save-dom-layout-dump",
+    "allow-hot-reload-dev-scripts"
+  ]
+}
