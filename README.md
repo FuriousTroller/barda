@@ -20,7 +20,19 @@ A lightweight, cross-platform native desktop wrapper for [Google Gemini](https:/
 ### Non-Destructive Anti-Lag Engine
 - **Focus / Virtual Window Mode**: Keeps the latest conversation turns visible (default `6`, auto-tightened on heavy image threads) while non-destructively hiding older turns via CSS with a lightweight `"Show older turns"` bar.
 - **CSS Containment & Image Optimization**: Applies `content-visibility: auto` on text turns, `contain: layout style` on image turns, `loading="lazy"` + `decoding="async"` on images, and disables heavy shimmers/overlay blurs that stall WebKitGTK.
-- **Linux GPU Quirk Toggle**: Toggle `Disable WebKit DMABUF Renderer (Linux)` directly from the Theme → Performance section (saves to `config.json` under `linux.disable_dmabuf_renderer`).
+- **Linux GPU & Memory Tuning**: Sets `MALLOC_ARENA_MAX=2` on Linux to curb WebKitGTK glibc heap bloat, and exposes a `Disable WebKit DMABUF Renderer (Linux)` toggle directly from **Theme → Performance** (saved to `config.json`).
+
+### Privacy, Telemetry Blocker & UI Debloat (`Settings → Telemetry` / `Ctrl + .`)
+- **Granular Telemetry Blockers (ON by default, individually toggleable)**: Cleanly intercepts `sendBeacon`, `fetch`, `XMLHttpRequest`, and `<a ping>` to block non-essential Google telemetry (`play.google.com/log`, `gen_204`/`csi_204`, `google-analytics`, `doubleclick`, `google.*/ccm/collect`, `ogads-pa`, `/jserror`/CSP/crash reports, and optional `ogs.google.com` subframe) while protecting core chat, streaming, uploads, auth, and anti-abuse (`waa-pa`, `jnn-pa`, `signaler-pa`) behind a strict critical allowlist.
+- **Live Blocked Counter**: Shows real-time blocked request counts & top blocked endpoints inside the **Telemetry & Debloat** modal.
+- **Hide Settings Menu Clutter (ON by default, toggleable)**: Hides unused promotional/clutter entries (`Upgrade to Google AI Ultra`, `Avatar`, `Send feedback`, and `Help`) cleanly without touching Angular nodes.
+
+### Built-in Extensions (`Settings → Extensions` / `Ctrl + ;`)
+- **Gemini Watermark Remover *(opt-in, OFF by default)***: 100% local deterministic **Reverse Alpha Blending** (zero AI models, zero uploads) that restores the original pixels underneath the visible corner sparkle logo on Gemini-generated images:
+  - Automatically cleans **downloaded images** (`Download`) and **copied images** (`Copy image` / Clipboard).
+  - Optional toggle to clean **inline chat previews** in place (OFF by default to keep memory low).
+  - Includes a built-in **"Clean a local image file"** button right inside the Extensions modal to process any already-downloaded Gemini PNG/JPG/WebP locally.
+  - *Note: Removes only the visible corner sparkle overlay; does not modify invisible SynthID.*
 
 ---
 
@@ -29,10 +41,12 @@ A lightweight, cross-platform native desktop wrapper for [Google Gemini](https:/
 | Shortcut | Action |
 | --- | --- |
 | `Ctrl + ,` | Open / close **Theme & Appearance** modal |
-| `Esc` | Close modal |
+| `Ctrl + ;` | Open / close **Extensions** modal |
+| `Ctrl + .` | Open / close **Telemetry & Debloat** modal |
+| `Esc` | Close active modal |
 | `F12` or `Ctrl + Shift + I` | Toggle WebView DevTools (debug builds, or release when `"devtools": true` in `config.json`) |
-| `F8` *(debug build)* | Dump privacy-safe DOM layout geometry to `dom_layout_dump.json` |
-| `F9` *(debug build)* | Hot-reload `inject/anti_lag.js` & `inject/theme_hud.js` from disk without recompiling |
+| `F8` *(debug build)* | Dump privacy-safe DOM layout geometry & telemetry stats to `dom_layout_dump.json` |
+| `F9` *(debug build)* | Hot-reload `inject/watermark_remover.js`, `inject/anti_lag.js` & `inject/theme_hud.js` from disk without recompiling |
 
 ---
 
@@ -155,3 +169,10 @@ update-desktop-database ~/.local/share/applications
    # Or full Windows installer (.msi / .exe)
    cargo tauri build
    ```
+
+---
+
+## Credits & Acknowledgments
+
+- **Gemini Watermark Remover Extension**: Reverse Alpha Blending algorithm, calibrated alpha maps (`36-v2` / `48` / `96` / `96-20260520`), and official Gemini image size catalog are adapted from [**GargantuaX/gemini-watermark-remover**](https://github.com/GargantuaX/gemini-watermark-remover) under the **MIT License** (Copyright © 2025 **Jad**, Copyright © 2024 **AllenK / Kwyshell**). Huge thanks to the authors for their open-source research and lossless mathematical approach!
+- See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md) for full third-party license notices and [LICENSE](LICENSE) for this project's MIT License.

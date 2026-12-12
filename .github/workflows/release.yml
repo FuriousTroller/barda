@@ -51,7 +51,7 @@ jobs:
           mkdir -p release-stage
           cp target/release/gemini-desktop release-stage/
           cp icons/icon.png release-stage/gemini-desktop.png
-          cp install-linux.sh README.md LICENSE release-stage/
+          cp install-linux.sh README.md LICENSE THIRD_PARTY_LICENSES.md release-stage/
           chmod +x release-stage/install-linux.sh
           tar -czf gemini-desktop-rust-${{ matrix.target_name }}.tar.gz -C release-stage .
 
@@ -61,7 +61,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force release-stage | Out-Null
           Copy-Item target/release/gemini-desktop.exe release-stage/
-          Copy-Item README.md, LICENSE release-stage/
+          Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md release-stage/
           Compress-Archive -Path release-stage/* -DestinationPath gemini-desktop-rust-${{ matrix.target_name }}.zip
 
       - name: Upload release artifact

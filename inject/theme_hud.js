@@ -36,6 +36,22 @@
     cssContainment: true,
     lazyImages: true,
     reducedMotionStreaming: true,
+    // Privacy, Telemetry & UI Clutter Debloat (shared with inject/debloat_telemetry.js)
+    blockClearcutLogs: true,
+    blockGen204Pings: true,
+    blockAnalyticsAds: true,
+    blockCrashCspReports: true,
+    blockLinkPings: true,
+    blockOgsWidget: false,
+    hideUpgradeUltra: true,
+    hideAvatarMenu: true,
+    hideFeedbackMenu: true,
+    hideHelpMenu: true,
+    // Extensions (shared with inject/watermark_remover.js)
+    extWatermarkRemover: false,
+    extWatermarkCleanDownload: true,
+    extWatermarkCleanCopy: true,
+    extWatermarkCleanPreview: false,
   };
 
   const GEMINI_LIGHT = {
@@ -195,7 +211,7 @@
   const VALID_THEMES = new Set(["system", "light", "dark"].concat(Object.keys(COLOR_PRESETS)));
 
   let prefs = loadLocalPrefs();
-  let modalOpen = false;
+  let activeModal = null; // null | "theme" | "telemetry" | "extensions"
   let shadowRoot = null;
   let refs = {};
   let saveIpcTimer = null;
@@ -386,6 +402,37 @@
     if (typeof raw.lazyImages === "boolean") out.lazyImages = raw.lazyImages;
     if (typeof raw.reducedMotionStreaming === "boolean") {
       out.reducedMotionStreaming = raw.reducedMotionStreaming;
+    }
+    if (typeof raw.blockTelemetry === "boolean" && raw.blockClearcutLogs === undefined) {
+      out.blockClearcutLogs = raw.blockTelemetry;
+      out.blockGen204Pings = raw.blockTelemetry;
+      out.blockAnalyticsAds = raw.blockTelemetry;
+      out.blockCrashCspReports = raw.blockTelemetry;
+      out.blockLinkPings = raw.blockTelemetry;
+    }
+    if (typeof raw.blockClearcutLogs === "boolean") out.blockClearcutLogs = raw.blockClearcutLogs;
+    if (typeof raw.blockGen204Pings === "boolean") out.blockGen204Pings = raw.blockGen204Pings;
+    if (typeof raw.blockAnalyticsAds === "boolean") out.blockAnalyticsAds = raw.blockAnalyticsAds;
+    if (typeof raw.blockCrashCspReports === "boolean") {
+      out.blockCrashCspReports = raw.blockCrashCspReports;
+    }
+    if (typeof raw.blockLinkPings === "boolean") out.blockLinkPings = raw.blockLinkPings;
+    if (typeof raw.blockOgsWidget === "boolean") out.blockOgsWidget = raw.blockOgsWidget;
+    if (typeof raw.hideUpgradeUltra === "boolean") out.hideUpgradeUltra = raw.hideUpgradeUltra;
+    if (typeof raw.hideAvatarMenu === "boolean") out.hideAvatarMenu = raw.hideAvatarMenu;
+    if (typeof raw.hideFeedbackMenu === "boolean") out.hideFeedbackMenu = raw.hideFeedbackMenu;
+    if (typeof raw.hideHelpMenu === "boolean") out.hideHelpMenu = raw.hideHelpMenu;
+    if (typeof raw.extWatermarkRemover === "boolean") {
+      out.extWatermarkRemover = raw.extWatermarkRemover;
+    }
+    if (typeof raw.extWatermarkCleanDownload === "boolean") {
+      out.extWatermarkCleanDownload = raw.extWatermarkCleanDownload;
+    }
+    if (typeof raw.extWatermarkCleanCopy === "boolean") {
+      out.extWatermarkCleanCopy = raw.extWatermarkCleanCopy;
+    }
+    if (typeof raw.extWatermarkCleanPreview === "boolean") {
+      out.extWatermarkCleanPreview = raw.extWatermarkCleanPreview;
     }
     return out;
   }
@@ -638,13 +685,15 @@
       }
     }
 
-    /* Always hide the submenu chevron ">" on Gemini's Theme menu item */
+    /* Always hide the submenu chevron ">" on Gemini's Theme menu item + marked clutter items */
     css += `
       [data-gd-theme-trigger="1"] .mat-mdc-menu-submenu-icon,
       [data-gd-theme-trigger="1"]::after,
-      [data-gd-hidden-arrow="1"] {
+      [data-gd-hidden-arrow="1"],
+      [data-gd-clutter-hidden="1"] {
         display: none !important;
       }
+      ${prefs.hideUpgradeUltra ? ".settings-upgrade-menu-item { display: none !important; }" : ""}
 
       /* Native-styled Reload button matched to Gemini's 32px Search & Collapse icons */
       #gd-sidebar-reload-btn {
@@ -1083,9 +1132,46 @@
     }
   }
 
+  function applyTelemetry() {
+    if (
+      window.__GEMINI_DESKTOP_TELEMETRY__ &&
+      typeof window.__GEMINI_DESKTOP_TELEMETRY__.updateConfig === "function"
+    ) {
+      window.__GEMINI_DESKTOP_TELEMETRY__.updateConfig({
+        blockClearcutLogs: prefs.blockClearcutLogs,
+        blockGen204Pings: prefs.blockGen204Pings,
+        blockAnalyticsAds: prefs.blockAnalyticsAds,
+        blockCrashCspReports: prefs.blockCrashCspReports,
+        blockLinkPings: prefs.blockLinkPings,
+        blockOgsWidget: prefs.blockOgsWidget,
+        hideUpgradeUltra: prefs.hideUpgradeUltra,
+        hideAvatarMenu: prefs.hideAvatarMenu,
+        hideFeedbackMenu: prefs.hideFeedbackMenu,
+        hideHelpMenu: prefs.hideHelpMenu,
+      });
+    }
+    enhanceSettingsMenu();
+  }
+
+  function applyExtensions() {
+    if (
+      window.__GEMINI_DESKTOP_WATERMARK__ &&
+      typeof window.__GEMINI_DESKTOP_WATERMARK__.updateConfig === "function"
+    ) {
+      window.__GEMINI_DESKTOP_WATERMARK__.updateConfig({
+        extWatermarkRemover: prefs.extWatermarkRemover,
+        extWatermarkCleanDownload: prefs.extWatermarkCleanDownload,
+        extWatermarkCleanCopy: prefs.extWatermarkCleanCopy,
+        extWatermarkCleanPreview: prefs.extWatermarkCleanPreview,
+      });
+    }
+  }
+
   function applyAll() {
     applyThemeAndLayout();
     applyAntiLag();
+    applyTelemetry();
+    applyExtensions();
   }
 
   function updatePref(patch) {
@@ -1099,7 +1185,7 @@
     if (!el) return "";
     const clone = el.cloneNode(true);
     const icons = clone.querySelectorAll(
-      "mat-icon, .mat-icon, .google-symbols, .material-symbols-outlined, .material-icons, svg"
+      ".mat-mdc-menu-submenu-icon, mat-icon, .mat-icon, .google-symbols, .material-symbols-outlined, .material-icons, svg"
     );
     for (let i = 0; i < icons.length; i++) {
       if (icons[i].parentNode) icons[i].parentNode.removeChild(icons[i]);
@@ -1143,7 +1229,7 @@
 
   // Capture clicks on Settings -> Theme BEFORE Angular opens its 3-item System/Light/Dark flyout
   function onDocumentClick(event) {
-    if (modalOpen) return;
+    if (activeModal) return;
     const trigger = isGeminiThemeMenuTrigger(event.target);
     if (!trigger) return;
 
@@ -1151,7 +1237,7 @@
     event.stopPropagation();
     event.stopImmediatePropagation();
     closeGeminiOverlays();
-    openModal();
+    openModal("theme");
   }
   document.addEventListener("click", onDocumentClick, true);
 
@@ -1165,7 +1251,7 @@
     "mousedown",
   ];
   function onBlockedThemeHover(event) {
-    if (modalOpen) return;
+    if (activeModal) return;
     const trigger = isGeminiThemeMenuTrigger(event.target);
     if (!trigger) return;
     event.stopPropagation();
@@ -1174,6 +1260,9 @@
   BLOCKED_HOVER_EVENTS.forEach(function (evtName) {
     document.addEventListener(evtName, onBlockedThemeHover, true);
   });
+
+  const TELEMETRY_MENU_ID = "gd-settings-telemetry-item";
+  const EXTENSIONS_MENU_ID = "gd-settings-extensions-item";
 
   function isThemeFlyoutPanel(panel) {
     if (!panel || panel.nodeType !== 1) return false;
@@ -1194,7 +1283,217 @@
     return hasLight && hasDark && (items.length === 2 || hasSystem);
   }
 
-  function suppressThemePopoutAndArrow() {
+  function createShieldIconSvg(size) {
+    const px = String(size || 18);
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", px);
+    svg.setAttribute("height", px);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.65");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.style.flexShrink = "0";
+    svg.style.opacity = "0.9";
+
+    const shield = document.createElementNS(svgNS, "path");
+    shield.setAttribute("d", "M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z");
+    const check = document.createElementNS(svgNS, "path");
+    check.setAttribute("d", "m9 12 2 2 4-4");
+
+    svg.appendChild(shield);
+    svg.appendChild(check);
+    return svg;
+  }
+
+  function createPuzzleIconSvg(size) {
+    const px = String(size || 18);
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", px);
+    svg.setAttribute("height", px);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.65");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.style.flexShrink = "0";
+    svg.style.opacity = "0.9";
+
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute(
+      "d",
+      "M19.439 7.85c-.049.322.059.648.289.878l1.568 1.568c.47.47.706 1.087.706 1.704s-.235 1.233-.706 1.704l-1.611 1.611a.98.98 0 0 1-.837.276c-.47-.07-.802-.48-.968-.925a2.501 2.501 0 1 0-3.214 3.214c.446.166.855.497.925.968a.979.979 0 0 1-.276.837l-1.61 1.61a2.404 2.404 0 0 1-1.705.707 2.402 2.402 0 0 1-1.704-.706l-1.568-1.568a1.026 1.026 0 0 0-.877-.29c-.493.074-.84.504-1.02.968a2.5 2.5 0 1 1-3.237-3.237c.464-.18.894-.527.967-1.02a1.026 1.026 0 0 0-.289-.877l-1.568-1.568A2.402 2.402 0 0 1 1.998 12c0-.617.236-1.234.706-1.704L4.23 8.77c.24-.24.581-.353.917-.303.515.077.877.528 1.073 1.01a2.5 2.5 0 1 0 3.259-3.259c-.482-.196-.933-.558-1.01-1.073-.05-.336.062-.676.303-.917l1.525-1.525A2.402 2.402 0 0 1 12 1.998c.617 0 1.234.236 1.704.706l1.568 1.568c.23.23.556.338.877.29.493-.074.84-.504 1.02-.968a2.5 2.5 0 1 1 3.237 3.237c-.464.18-.894.527-.967 1.02Z"
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function findMenuItemLabelNode(el) {
+    if (!el) return null;
+    const spans = el.querySelectorAll("span");
+    for (let i = 0; i < spans.length; i++) {
+      const s = spans[i];
+      if (
+        !s.closest("mat-icon, .mat-icon, svg") &&
+        s.children.length === 0 &&
+        (s.textContent || "").trim().length > 2
+      ) {
+        return s;
+      }
+    }
+    return el.querySelector(".mat-mdc-menu-item-text, .mdc-list-item__primary-text") || el;
+  }
+
+  function createCustomSettingsMenuItem(referenceBtn, opts) {
+    const refStyle = referenceBtn ? getComputedStyle(referenceBtn) : null;
+    const refLabel = findMenuItemLabelNode(referenceBtn);
+    const refLabelStyle = refLabel ? getComputedStyle(refLabel) : refStyle;
+    const refIcon = referenceBtn
+      ? referenceBtn.querySelector("mat-icon, .mat-icon, svg")
+      : null;
+
+    let iconSize = 18;
+    let iconGap = "10px";
+    if (refIcon && refLabel) {
+      const icRect = refIcon.getBoundingClientRect();
+      const lbRect = refLabel.getBoundingClientRect();
+      if (icRect.width >= 15 && icRect.width <= 22) {
+        iconSize = Math.round(icRect.width);
+      }
+      if (lbRect.left > icRect.right && lbRect.left - icRect.right <= 24) {
+        iconGap = Math.max(8, Math.min(16, Math.round(lbRect.left - icRect.right))) + "px";
+      }
+    }
+
+    const labelFontSize =
+      refLabelStyle && refLabelStyle.fontSize && parseFloat(refLabelStyle.fontSize) <= 15
+        ? refLabelStyle.fontSize
+        : "14px";
+    const labelFontWeight = (refLabelStyle && refLabelStyle.fontWeight) || "400";
+    const labelLetterSpacing = (refLabelStyle && refLabelStyle.letterSpacing) || "normal";
+    const labelColor =
+      (refLabelStyle && refLabelStyle.color) || (refStyle && refStyle.color) || "inherit";
+    const labelFontFamily =
+      (refLabelStyle && refLabelStyle.fontFamily) ||
+      (refStyle && refStyle.fontFamily) ||
+      '"Google Sans", system-ui, sans-serif';
+
+    const btn = h(
+      "button",
+      {
+        id: opts.id,
+        type: "button",
+        role: "menuitem",
+        "data-gd-ui": "1",
+        style: {
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: "8px",
+          width: "100%",
+          minHeight: "36px",
+          height:
+            refStyle && refStyle.height && refStyle.height !== "auto" && refStyle.height !== "0px"
+              ? refStyle.height
+              : "36px",
+          margin: "0",
+          paddingTop: "0",
+          paddingBottom: "0",
+          paddingLeft: (refStyle && refStyle.paddingLeft) || "8px",
+          paddingRight: (refStyle && refStyle.paddingRight) || "8px",
+          border: "none",
+          borderRadius:
+            refStyle && refStyle.borderRadius && refStyle.borderRadius !== "0px"
+              ? refStyle.borderRadius
+              : "9999px",
+          background: "transparent",
+          color: labelColor,
+          fontFamily: labelFontFamily,
+          fontSize: labelFontSize,
+          fontWeight: labelFontWeight,
+          letterSpacing: labelLetterSpacing,
+          lineHeight: (refLabelStyle && refLabelStyle.lineHeight) || "20px",
+          textAlign: "left",
+          cursor: "pointer",
+          boxSizing: "border-box",
+          transition: "background-color 120ms ease",
+        },
+        onMouseenter: function () {
+          const isLight = resolveActivePalette().palette.isLight;
+          btn.style.backgroundColor = isLight
+            ? "rgba(0, 0, 0, 0.06)"
+            : "rgba(255, 255, 255, 0.08)";
+        },
+        onMouseleave: function () {
+          btn.style.backgroundColor = "transparent";
+        },
+        onClick: function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          closeGeminiOverlays();
+          openModal(opts.modalKind);
+        },
+      },
+      [
+        h(
+          "span",
+          {
+            style: {
+              display: "inline-flex",
+              alignItems: "center",
+              gap: iconGap,
+              minWidth: "0",
+              fontSize: labelFontSize,
+              fontWeight: labelFontWeight,
+              letterSpacing: labelLetterSpacing,
+              color: labelColor,
+            },
+          },
+          [opts.iconFactory(iconSize), h("span", { text: opts.label })]
+        ),
+        h("span", {
+          text: opts.shortcut,
+          style: {
+            fontSize: "12px",
+            opacity: "0.65",
+            fontWeight: "400",
+            marginLeft: "auto",
+          },
+        }),
+      ]
+    );
+    return btn;
+  }
+
+  function shouldHideClutterLabel(lbl) {
+    if (
+      prefs.hideUpgradeUltra &&
+      (lbl.startsWith("upgrade to google ai") ||
+        lbl.includes("google ai ultra") ||
+        lbl.startsWith("nâng cấp lên google ai"))
+    ) {
+      return true;
+    }
+    if (prefs.hideAvatarMenu && (lbl === "avatar" || lbl === "ảnh đại diện")) {
+      return true;
+    }
+    if (
+      prefs.hideFeedbackMenu &&
+      (lbl === "send feedback" || lbl === "gửi ý kiến phản hồi" || lbl === "gửi phản hồi")
+    ) {
+      return true;
+    }
+    if (prefs.hideHelpMenu && (lbl === "help" || lbl === "trợ giúp")) {
+      return true;
+    }
+    return false;
+  }
+
+  function enhanceSettingsMenu() {
     const panels = document.querySelectorAll(
       '.cdk-overlay-container .mat-mdc-menu-panel, .cdk-overlay-container [role="menu"]'
     );
@@ -1206,14 +1505,37 @@
         pane.style.setProperty("pointer-events", "none", "important");
         continue;
       }
-      // Hide the ">" submenu arrow on the Theme button regardless of icon element type
+
       const items = panel.querySelectorAll(
-        'button.mat-mdc-menu-item, [role="menuitem"], button[mat-menu-item]'
+        'button.mat-mdc-menu-item, [role="menuitem"], button[mat-menu-item], a.mat-mdc-menu-item'
       );
+
+      let themeBtn = null;
+      let dataPrivacyAnchor = null;
+
       for (let j = 0; j < items.length; j++) {
         const btn = items[j];
+        if (btn.id === TELEMETRY_MENU_ID || btn.id === EXTENSIONS_MENU_ID) continue;
         const lbl = getCleanMenuItemLabel(btn);
+
+        // Apply clutter-hiding preferences live
+        if (shouldHideClutterLabel(lbl)) {
+          btn.setAttribute("data-gd-clutter-hidden", "1");
+        } else if (btn.hasAttribute("data-gd-clutter-hidden")) {
+          btn.removeAttribute("data-gd-clutter-hidden");
+        }
+
+        if (
+          lbl.startsWith("import memory") ||
+          lbl.startsWith("your public links") ||
+          lbl.startsWith("nhập bộ nhớ") ||
+          lbl.startsWith("liên kết công khai")
+        ) {
+          if (!dataPrivacyAnchor) dataPrivacyAnchor = btn;
+        }
+
         if (lbl === "theme" || lbl === "giao diện" || lbl === "chủ đề") {
+          themeBtn = btn;
           btn.setAttribute("data-gd-theme-trigger", "1");
           const btnRect = btn.getBoundingClientRect();
           const candidates = btn.querySelectorAll(
@@ -1241,6 +1563,50 @@
               icAttr.includes("arrow");
             if (isRightSide || isChevron) {
               ic.setAttribute("data-gd-hidden-arrow", "1");
+            }
+          }
+        }
+      }
+
+      // Inject standalone "Extensions" item right below "Theme" under Preferences
+      if (themeBtn && !panel.querySelector("#" + EXTENSIONS_MENU_ID)) {
+        const themeParent = themeBtn.parentElement;
+        if (themeParent) {
+          const extItem = createCustomSettingsMenuItem(themeBtn, {
+            id: EXTENSIONS_MENU_ID,
+            label: "Extensions",
+            shortcut: "Ctrl+;",
+            iconFactory: createPuzzleIconSvg,
+            modalKind: "extensions",
+          });
+          if (themeBtn.nextSibling) {
+            themeParent.insertBefore(extItem, themeBtn.nextSibling);
+          } else {
+            themeParent.appendChild(extItem);
+          }
+        }
+      }
+
+      // Inject standalone "Telemetry" item under Data & privacy (or after Extensions/Theme)
+      if (themeBtn && !panel.querySelector("#" + TELEMETRY_MENU_ID)) {
+        const anchor = dataPrivacyAnchor || themeBtn;
+        const parent = anchor.parentElement;
+        if (parent) {
+          const telemetryItem = createCustomSettingsMenuItem(anchor, {
+            id: TELEMETRY_MENU_ID,
+            label: "Telemetry",
+            shortcut: "Ctrl+.",
+            iconFactory: createShieldIconSvg,
+            modalKind: "telemetry",
+          });
+          if (dataPrivacyAnchor) {
+            parent.insertBefore(telemetryItem, dataPrivacyAnchor);
+          } else {
+            const afterNode = panel.querySelector("#" + EXTENSIONS_MENU_ID) || themeBtn;
+            if (afterNode.nextSibling) {
+              parent.insertBefore(telemetryItem, afterNode.nextSibling);
+            } else {
+              parent.appendChild(telemetryItem);
             }
           }
         }
@@ -1335,7 +1701,7 @@
       if (!menuTimer) {
         menuTimer = setTimeout(function () {
           menuTimer = null;
-          suppressThemePopoutAndArrow();
+          enhanceSettingsMenu();
           ensureSidebarReloadButton();
         }, 40);
       }
@@ -1385,7 +1751,7 @@
       }
 
       /* Centered Material-3 Rectangular Dialog (adapts to active theme + Glassy Effect) */
-      #gd-dialog {
+      .gd-dialog {
         width: min(620px, 100%);
         max-height: min(86vh, 760px);
         display: flex;
@@ -2265,11 +2631,222 @@
       ]),
     ]);
 
-    // --- Dialog Shell ---
-    const dialog = h(
+    // --- Standalone Telemetry & Debloat Modal Content ---
+    const clearcutSw = makeSwitch(function (checked) {
+      updatePref({ blockClearcutLogs: checked });
+      updateTelemetryStatsText();
+    });
+    refs.blockClearcutLogs = clearcutSw.input;
+
+    const gen204Sw = makeSwitch(function (checked) {
+      updatePref({ blockGen204Pings: checked });
+      updateTelemetryStatsText();
+    });
+    refs.blockGen204Pings = gen204Sw.input;
+
+    const analyticsSw = makeSwitch(function (checked) {
+      updatePref({ blockAnalyticsAds: checked });
+      updateTelemetryStatsText();
+    });
+    refs.blockAnalyticsAds = analyticsSw.input;
+
+    const crashSw = makeSwitch(function (checked) {
+      updatePref({ blockCrashCspReports: checked });
+      updateTelemetryStatsText();
+    });
+    refs.blockCrashCspReports = crashSw.input;
+
+    const pingSw = makeSwitch(function (checked) {
+      updatePref({ blockLinkPings: checked });
+      updateTelemetryStatsText();
+    });
+    refs.blockLinkPings = pingSw.input;
+
+    const ogsSw = makeSwitch(function (checked) {
+      updatePref({ blockOgsWidget: checked });
+    });
+    refs.blockOgsWidget = ogsSw.input;
+
+    const hideUltraSw = makeSwitch(function (checked) {
+      updatePref({ hideUpgradeUltra: checked });
+    });
+    refs.hideUpgradeUltra = hideUltraSw.input;
+
+    const hideAvatarSw = makeSwitch(function (checked) {
+      updatePref({ hideAvatarMenu: checked });
+    });
+    refs.hideAvatarMenu = hideAvatarSw.input;
+
+    const hideFeedbackSw = makeSwitch(function (checked) {
+      updatePref({ hideFeedbackMenu: checked });
+    });
+    refs.hideFeedbackMenu = hideFeedbackSw.input;
+
+    const hideHelpSw = makeSwitch(function (checked) {
+      updatePref({ hideHelpMenu: checked });
+    });
+    refs.hideHelpMenu = hideHelpSw.input;
+
+    refs.telemetryStatsLine = h("div", {
+      className: "gd-card",
+      style: {
+        marginBottom: "18px",
+        padding: "11px 14px",
+        fontSize: "12.5px",
+        color: "var(--m-accent)",
+      },
+      text: "Blocked 0 telemetry requests this session",
+    });
+
+    const secTrackers = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Telemetry & Tracking Blockers (safe allowlist active)" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Google Clearcut & Play logs" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Blocks background JSON activity logs (play.google.com/log, logs.google.com)",
+            }),
+          ]),
+          clearcutSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "204 interaction & performance pings" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Drops gen_204, generate_204, client_204, csi_204 telemetry beacons",
+            }),
+          ]),
+          gen204Sw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Google Analytics, Tag Manager & Ads" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Blocks google-analytics, googletagmanager, doubleclick & ad beacons",
+            }),
+          ]),
+          analyticsSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Crash, JS error & CSP telemetry reports" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Blocks csp.withgoogle.com, firebaselogging-pa, crashlytics & /jserror",
+            }),
+          ]),
+          crashSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Link ping & beacon tracking" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Strips <a ping> click tracking and non-essential telemetry beacons",
+            }),
+          ]),
+          pingSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Disable One Google widget (ogs.google.com)" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Saves extra subframe RAM (turn off if you need Google account switcher)",
+            }),
+          ]),
+          ogsSw.wrap,
+        ]),
+        h("div", { className: "gd-chips", style: { marginTop: "12px" } }, [
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Block all telemetry",
+            onClick: function () {
+              updatePref({
+                blockClearcutLogs: true,
+                blockGen204Pings: true,
+                blockAnalyticsAds: true,
+                blockCrashCspReports: true,
+                blockLinkPings: true,
+              });
+              syncControlsToUI();
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Allow all telemetry",
+            onClick: function () {
+              updatePref({
+                blockClearcutLogs: false,
+                blockGen204Pings: false,
+                blockAnalyticsAds: false,
+                blockCrashCspReports: false,
+                blockLinkPings: false,
+                blockOgsWidget: false,
+              });
+              syncControlsToUI();
+            },
+          }),
+        ]),
+      ]),
+    ]);
+
+    const secMenuClutter = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Hide unused menu clutter" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: 'Hide "Upgrade to Google AI Ultra"' }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Removes upgrade promos from Settings and banners",
+            }),
+          ]),
+          hideUltraSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: 'Hide "Avatar"' }),
+            h("span", { className: "gd-row-sub", text: "Hides Avatar menu item under Preferences" }),
+          ]),
+          hideAvatarSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: 'Hide "Send feedback"' }),
+            h("span", { className: "gd-row-sub", text: "Hides Send feedback under Data & privacy" }),
+          ]),
+          hideFeedbackSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: 'Hide "Help"' }),
+            h("span", { className: "gd-row-sub", text: "Hides Help submenu under Data & privacy" }),
+          ]),
+          hideHelpSw.wrap,
+        ]),
+      ]),
+    ]);
+
+    // --- Dialog Shell 1: Theme & Appearance ---
+    refs.themeDialog = h(
       "div",
       {
-        id: "gd-dialog",
+        className: "gd-dialog",
         onClick: function (ev) {
           ev.stopPropagation();
         },
@@ -2290,11 +2867,307 @@
           h("button", {
             type: "button",
             className: "gd-btn-text",
+            text: "Reset theme defaults",
+            onClick: function () {
+              updatePref({
+                theme: DEFAULT_PREFS.theme,
+                customBg: DEFAULT_PREFS.customBg,
+                glassyEffect: DEFAULT_PREFS.glassyEffect,
+                bgOpacity: DEFAULT_PREFS.bgOpacity,
+                glassBlur: DEFAULT_PREFS.glassBlur,
+                chatWidth: DEFAULT_PREFS.chatWidth,
+                matchInputWidth: DEFAULT_PREFS.matchInputWidth,
+                fontSize: DEFAULT_PREFS.fontSize,
+                fontFamily: DEFAULT_PREFS.fontFamily,
+                focusMode: DEFAULT_PREFS.focusMode,
+                keepLastTurns: DEFAULT_PREFS.keepLastTurns,
+                cssContainment: DEFAULT_PREFS.cssContainment,
+                lazyImages: DEFAULT_PREFS.lazyImages,
+                reducedMotionStreaming: DEFAULT_PREFS.reducedMotionStreaming,
+              });
+              syncControlsToUI();
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-btn-close",
+            text: "Close",
+            onClick: closeModal,
+          }),
+        ]),
+      ]
+    );
+
+    // --- Dialog Shell 2: Telemetry & Debloat ---
+    refs.telemetryDialog = h(
+      "div",
+      {
+        className: "gd-dialog",
+        style: { display: "none" },
+        onClick: function (ev) {
+          ev.stopPropagation();
+        },
+      },
+      [
+        h("div", { className: "gd-header" }, [
+          h("h2", { className: "gd-title", text: "Telemetry & Debloat" }),
+          h("span", { className: "gd-kbd", text: "Ctrl + ." }),
+        ]),
+        h("div", { className: "gd-body" }, [
+          refs.telemetryStatsLine,
+          secTrackers,
+          secMenuClutter,
+        ]),
+        h("div", { className: "gd-footer" }, [
+          h("button", {
+            type: "button",
+            className: "gd-btn-text",
             text: "Reset defaults",
             onClick: function () {
-              prefs = Object.assign({}, DEFAULT_PREFS);
-              applyAll();
-              persistPrefs();
+              updatePref({
+                blockClearcutLogs: DEFAULT_PREFS.blockClearcutLogs,
+                blockGen204Pings: DEFAULT_PREFS.blockGen204Pings,
+                blockAnalyticsAds: DEFAULT_PREFS.blockAnalyticsAds,
+                blockCrashCspReports: DEFAULT_PREFS.blockCrashCspReports,
+                blockLinkPings: DEFAULT_PREFS.blockLinkPings,
+                blockOgsWidget: DEFAULT_PREFS.blockOgsWidget,
+                hideUpgradeUltra: DEFAULT_PREFS.hideUpgradeUltra,
+                hideAvatarMenu: DEFAULT_PREFS.hideAvatarMenu,
+                hideFeedbackMenu: DEFAULT_PREFS.hideFeedbackMenu,
+                hideHelpMenu: DEFAULT_PREFS.hideHelpMenu,
+              });
+              syncControlsToUI();
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-btn-close",
+            text: "Close",
+            onClick: closeModal,
+          }),
+        ]),
+      ]
+    );
+
+    // --- Standalone Extensions Modal Content ---
+    const extWmMasterSw = makeSwitch(function (checked) {
+      updatePref({ extWatermarkRemover: checked });
+      syncControlsToUI();
+    });
+    refs.extWatermarkRemover = extWmMasterSw.input;
+
+    const extWmDownloadSw = makeSwitch(function (checked) {
+      updatePref({ extWatermarkCleanDownload: checked });
+    });
+    refs.extWatermarkCleanDownload = extWmDownloadSw.input;
+
+    const extWmCopySw = makeSwitch(function (checked) {
+      updatePref({ extWatermarkCleanCopy: checked });
+    });
+    refs.extWatermarkCleanCopy = extWmCopySw.input;
+
+    const extWmPreviewSw = makeSwitch(function (checked) {
+      updatePref({ extWatermarkCleanPreview: checked });
+    });
+    refs.extWatermarkCleanPreview = extWmPreviewSw.input;
+
+    refs.watermarkStatsLine = h("div", {
+      className: "gd-card",
+      style: {
+        marginBottom: "18px",
+        padding: "11px 14px",
+        fontSize: "12.5px",
+        color: "var(--m-accent)",
+      },
+      text: "Gemini Watermark Remover is OFF",
+    });
+
+    refs.watermarkLocalStatus = h("span", {
+      className: "gd-row-sub",
+      text: "Process any already-downloaded Gemini image 100% locally (nothing is uploaded)",
+    });
+
+    const localFileInput = h("input", {
+      type: "file",
+      accept: "image/png,image/jpeg,image/webp",
+      style: { display: "none" },
+      onChange: function () {
+        const file = localFileInput.files && localFileInput.files[0];
+        localFileInput.value = "";
+        if (!file) return;
+        const wm = window.__GEMINI_DESKTOP_WATERMARK__;
+        if (!wm || typeof wm.processBlob !== "function") {
+          refs.watermarkLocalStatus.textContent = "Watermark engine unavailable — reload page";
+          return;
+        }
+        refs.watermarkLocalStatus.textContent = "Processing " + file.name + "...";
+        wm.processBlob(file)
+          .then(function (res) {
+            if (!res || !res.removed) {
+              refs.watermarkLocalStatus.textContent =
+                "No Gemini watermark detected in " + file.name + " (file untouched)";
+              return;
+            }
+            const outUrl = URL.createObjectURL(res.blob);
+            const a = document.createElement("a");
+            a.href = outUrl;
+            const base = file.name.replace(/\.[^.]+$/, "");
+            const ext = res.blob.type === "image/jpeg" ? ".jpg" : res.blob.type === "image/webp" ? ".webp" : ".png";
+            a.download = base + "-clean" + ext;
+            a.setAttribute("data-gd-wm-direct", "1");
+            document.body.appendChild(a);
+            a.click();
+            if (a.parentNode) a.parentNode.removeChild(a);
+            setTimeout(function () {
+              URL.revokeObjectURL(outUrl);
+            }, 3000);
+            refs.watermarkLocalStatus.textContent =
+              "Removed " +
+              res.logoSize +
+              "x" +
+              res.logoSize +
+              " watermark (" +
+              Math.round((res.confidence || 0) * 100) +
+              "% match) — downloaded " +
+              a.download;
+            updateWatermarkStatsText();
+          })
+          .catch(function (err) {
+            refs.watermarkLocalStatus.textContent =
+              "Failed to process image: " + (err && err.message ? err.message : "unknown error");
+          });
+      },
+    });
+
+    refs.extWatermarkSubGroup = h("div", {}, [
+      h("div", { className: "gd-divider" }),
+      h("div", { className: "gd-row" }, [
+        h("div", { className: "gd-row-text" }, [
+          h("span", { className: "gd-row-title", text: "Clean downloaded images" }),
+          h("span", {
+            className: "gd-row-sub",
+            text: "Automatically removes corner sparkle logo when clicking Download",
+          }),
+        ]),
+        extWmDownloadSw.wrap,
+      ]),
+      h("div", { className: "gd-divider" }),
+      h("div", { className: "gd-row" }, [
+        h("div", { className: "gd-row-text" }, [
+          h("span", { className: "gd-row-title", text: "Clean copied images (Clipboard)" }),
+          h("span", {
+            className: "gd-row-sub",
+            text: "Removes watermark automatically when clicking Copy image",
+          }),
+        ]),
+        extWmCopySw.wrap,
+      ]),
+      h("div", { className: "gd-divider" }),
+      h("div", { className: "gd-row" }, [
+        h("div", { className: "gd-row-text" }, [
+          h("span", { className: "gd-row-title", text: "Clean inline chat previews" }),
+          h("span", {
+            className: "gd-row-sub",
+            text: "Replaces visible thumbnails in chat (off by default to keep memory low)",
+          }),
+        ]),
+        extWmPreviewSw.wrap,
+      ]),
+    ]);
+
+    const secWatermark = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Gemini Watermark Remover" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Enable Watermark Remover" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Lossless local Reverse Alpha Blending (removes visible corner sparkle only)",
+            }),
+          ]),
+          extWmMasterSw.wrap,
+        ]),
+        refs.extWatermarkSubGroup,
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Clean a local image file" }),
+            refs.watermarkLocalStatus,
+          ]),
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Choose image...",
+            style: { flexShrink: "0" },
+            onClick: function () {
+              localFileInput.click();
+            },
+          }),
+        ]),
+        localFileInput,
+      ]),
+    ]);
+
+    const secExtCredits = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Attribution & License" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-row-text", style: { gap: "4px" } }, [
+          h(
+            "a",
+            {
+              href: "https://github.com/GargantuaX/gemini-watermark-remover",
+              target: "_blank",
+              rel: "noopener noreferrer",
+              text: "GargantuaX/gemini-watermark-remover (MIT License)",
+              style: {
+                fontSize: "13px",
+                fontWeight: "500",
+                color: "var(--m-accent)",
+                textDecoration: "none",
+              },
+            }
+          ),
+          h("span", {
+            className: "gd-row-sub",
+            text: "Reverse Alpha Blending algorithm, calibrated alpha maps (36/48/96px) & official Gemini size catalog — Copyright (c) 2025 Jad, Copyright (c) 2024 AllenK (Kwyshell). All processing happens locally on your machine.",
+          }),
+        ]),
+      ]),
+    ]);
+
+    // --- Dialog Shell 3: Extensions ---
+    refs.extensionsDialog = h(
+      "div",
+      {
+        className: "gd-dialog",
+        style: { display: "none" },
+        onClick: function (ev) {
+          ev.stopPropagation();
+        },
+      },
+      [
+        h("div", { className: "gd-header" }, [
+          h("h2", { className: "gd-title", text: "Extensions" }),
+          h("span", { className: "gd-kbd", text: "Ctrl + ;" }),
+        ]),
+        h("div", { className: "gd-body" }, [
+          refs.watermarkStatsLine,
+          secWatermark,
+          secExtCredits,
+        ]),
+        h("div", { className: "gd-footer" }, [
+          h("button", {
+            type: "button",
+            className: "gd-btn-text",
+            text: "Reset defaults",
+            onClick: function () {
+              updatePref({
+                extWatermarkRemover: DEFAULT_PREFS.extWatermarkRemover,
+                extWatermarkCleanDownload: DEFAULT_PREFS.extWatermarkCleanDownload,
+                extWatermarkCleanCopy: DEFAULT_PREFS.extWatermarkCleanCopy,
+                extWatermarkCleanPreview: DEFAULT_PREFS.extWatermarkCleanPreview,
+              });
               syncControlsToUI();
             },
           }),
@@ -2314,12 +3187,12 @@
         id: "gd-backdrop",
         role: "dialog",
         "aria-modal": "true",
-        "aria-label": "Theme and Appearance Settings",
+        "aria-label": "Gemini Desktop Settings",
         onClick: function (ev) {
           if (ev.target === refs.backdrop) closeModal();
         },
       },
-      [dialog]
+      [refs.themeDialog, refs.telemetryDialog, refs.extensionsDialog]
     );
 
     shadowRoot.appendChild(styleEl);
@@ -2355,6 +3228,68 @@
       " hidden" +
       (s.imageTurns > 0 ? ", " + s.imageTurns + " with images" : "") +
       ")";
+  }
+
+  function updateTelemetryStatsText(detail) {
+    if (!refs.telemetryStatsLine) return;
+    const s =
+      detail ||
+      (window.__GEMINI_DESKTOP_TELEMETRY__ &&
+        window.__GEMINI_DESKTOP_TELEMETRY__.getStats()) ||
+      null;
+    if (!s) {
+      refs.telemetryStatsLine.textContent = "Telemetry monitor initializing...";
+      return;
+    }
+    const anyOn =
+      prefs.blockClearcutLogs ||
+      prefs.blockGen204Pings ||
+      prefs.blockAnalyticsAds ||
+      prefs.blockCrashCspReports ||
+      prefs.blockLinkPings ||
+      prefs.blockOgsWidget;
+    if (!anyOn) {
+      refs.telemetryStatsLine.textContent =
+        "All telemetry blockers are OFF (blocked " + s.blockedTotal + " earlier this session)";
+      return;
+    }
+    const topStr =
+      s.topBlocked && s.topBlocked.length > 0
+        ? " — " +
+          s.topBlocked
+            .slice(0, 3)
+            .map(function (x) {
+              return x.endpoint + " (" + x.count + ")";
+            })
+            .join(", ")
+        : "";
+    refs.telemetryStatsLine.textContent =
+      "Blocked " + s.blockedTotal + " tracking/telemetry requests this session" + topStr;
+  }
+
+  function updateWatermarkStatsText(detail) {
+    if (!refs.watermarkStatsLine) return;
+    const s =
+      detail ||
+      (window.__GEMINI_DESKTOP_WATERMARK__ &&
+        window.__GEMINI_DESKTOP_WATERMARK__.getStats()) ||
+      null;
+    if (!prefs.extWatermarkRemover) {
+      const prev = s && s.cleanedCount > 0 ? " (cleaned " + s.cleanedCount + " earlier this session)" : "";
+      refs.watermarkStatsLine.textContent =
+        "Gemini Watermark Remover is OFF — enable below to auto-clean downloads or copies" + prev;
+      return;
+    }
+    if (!s) {
+      refs.watermarkStatsLine.textContent = "Watermark Remover active (initializing...)";
+      return;
+    }
+    refs.watermarkStatsLine.textContent =
+      "Active · Cleaned " +
+      s.cleanedCount +
+      (s.cleanedCount === 1 ? " image" : " images") +
+      " this session" +
+      (s.lastStatus ? " — " + s.lastStatus : "");
   }
 
   function syncControlsToUI() {
@@ -2404,6 +3339,32 @@
     if (refs.turnsPill) refs.turnsPill.textContent = prefs.keepLastTurns + " turns";
     if (refs.reduceMotion) refs.reduceMotion.checked = !!prefs.reducedMotionStreaming;
 
+    if (refs.blockClearcutLogs) refs.blockClearcutLogs.checked = !!prefs.blockClearcutLogs;
+    if (refs.blockGen204Pings) refs.blockGen204Pings.checked = !!prefs.blockGen204Pings;
+    if (refs.blockAnalyticsAds) refs.blockAnalyticsAds.checked = !!prefs.blockAnalyticsAds;
+    if (refs.blockCrashCspReports) refs.blockCrashCspReports.checked = !!prefs.blockCrashCspReports;
+    if (refs.blockLinkPings) refs.blockLinkPings.checked = !!prefs.blockLinkPings;
+    if (refs.blockOgsWidget) refs.blockOgsWidget.checked = !!prefs.blockOgsWidget;
+    if (refs.hideUpgradeUltra) refs.hideUpgradeUltra.checked = !!prefs.hideUpgradeUltra;
+    if (refs.hideAvatarMenu) refs.hideAvatarMenu.checked = !!prefs.hideAvatarMenu;
+    if (refs.hideFeedbackMenu) refs.hideFeedbackMenu.checked = !!prefs.hideFeedbackMenu;
+    if (refs.hideHelpMenu) refs.hideHelpMenu.checked = !!prefs.hideHelpMenu;
+
+    if (refs.extWatermarkRemover) refs.extWatermarkRemover.checked = !!prefs.extWatermarkRemover;
+    if (refs.extWatermarkCleanDownload) {
+      refs.extWatermarkCleanDownload.checked = !!prefs.extWatermarkCleanDownload;
+    }
+    if (refs.extWatermarkCleanCopy) {
+      refs.extWatermarkCleanCopy.checked = !!prefs.extWatermarkCleanCopy;
+    }
+    if (refs.extWatermarkCleanPreview) {
+      refs.extWatermarkCleanPreview.checked = !!prefs.extWatermarkCleanPreview;
+    }
+    if (refs.extWatermarkSubGroup) {
+      refs.extWatermarkSubGroup.style.opacity = prefs.extWatermarkRemover ? "1" : "0.48";
+      refs.extWatermarkSubGroup.style.pointerEvents = prefs.extWatermarkRemover ? "auto" : "none";
+    }
+
     if (refs.dmabufSection && refs.dmabufInput) {
       if (typeof linuxDmabufDisabled === "boolean") {
         refs.dmabufSection.style.display = "block";
@@ -2415,6 +3376,8 @@
 
     updateModalThemeVars(resolved.palette);
     updateStatsText();
+    updateTelemetryStatsText();
+    updateWatermarkStatsText();
   }
 
   function ensureHudMounted() {
@@ -2436,36 +3399,59 @@
     syncControlsToUI();
   }
 
-  function openModal() {
+  function normalizeModalKind(kind) {
+    if (kind === "telemetry") return "telemetry";
+    if (kind === "extensions") return "extensions";
+    return "theme";
+  }
+
+  function openModal(kind) {
     ensureHudMounted();
-    modalOpen = true;
+    activeModal = normalizeModalKind(kind);
     syncControlsToUI();
+    if (refs.themeDialog) {
+      refs.themeDialog.style.display = activeModal === "theme" ? "flex" : "none";
+    }
+    if (refs.telemetryDialog) {
+      refs.telemetryDialog.style.display = activeModal === "telemetry" ? "flex" : "none";
+    }
+    if (refs.extensionsDialog) {
+      refs.extensionsDialog.style.display = activeModal === "extensions" ? "flex" : "none";
+    }
     if (refs.backdrop) refs.backdrop.classList.add("open");
   }
 
   function closeModal() {
-    modalOpen = false;
+    activeModal = null;
     if (refs.backdrop) refs.backdrop.classList.remove("open");
   }
 
-  function toggleModal() {
-    if (modalOpen) closeModal();
-    else openModal();
+  function toggleModal(kind) {
+    const target = normalizeModalKind(kind);
+    if (activeModal === target) closeModal();
+    else openModal(target);
   }
 
-  // Global keyboard shortcuts: Ctrl+, opens Theme modal; Esc closes it
+  // Global keyboard shortcuts: Ctrl+, Theme; Ctrl+; Extensions; Ctrl+. Telemetry; Esc closes
   function onWindowKeydown(event) {
-    if (
-      (event.ctrlKey || event.metaKey) &&
-      !event.shiftKey &&
-      !event.altKey &&
-      event.key === ","
-    ) {
-      event.preventDefault();
-      toggleModal();
-      return;
+    if ((event.ctrlKey || event.metaKey) && !event.shiftKey && !event.altKey) {
+      if (event.key === ",") {
+        event.preventDefault();
+        toggleModal("theme");
+        return;
+      }
+      if (event.key === ";") {
+        event.preventDefault();
+        toggleModal("extensions");
+        return;
+      }
+      if (event.key === ".") {
+        event.preventDefault();
+        toggleModal("telemetry");
+        return;
+      }
     }
-    if (event.key === "Escape" && modalOpen) {
+    if (event.key === "Escape" && activeModal) {
       event.preventDefault();
       closeModal();
     }
@@ -2477,6 +3463,16 @@
   }
   window.addEventListener("gd-antilag-stats", onAntiLagStats);
 
+  function onTelemetryStats(ev) {
+    updateTelemetryStatsText(ev.detail);
+  }
+  window.addEventListener("gd-telemetry-stats", onTelemetryStats);
+
+  function onWatermarkStats(ev) {
+    updateWatermarkStatsText(ev.detail);
+  }
+  window.addEventListener("gd-watermark-stats", onWatermarkStats);
+
   window.__GEMINI_DESKTOP_HUD_CLEANUP__ = function () {
     document.removeEventListener("click", onDocumentClick, true);
     BLOCKED_HOVER_EVENTS.forEach(function (evtName) {
@@ -2484,12 +3480,22 @@
     });
     window.removeEventListener("keydown", onWindowKeydown, true);
     window.removeEventListener("gd-antilag-stats", onAntiLagStats);
+    window.removeEventListener("gd-telemetry-stats", onTelemetryStats);
+    window.removeEventListener("gd-watermark-stats", onWatermarkStats);
     if (overlayObserver) {
       overlayObserver.disconnect();
       overlayObserver = null;
     }
     const oldReload = document.getElementById(RELOAD_BTN_ID);
     if (oldReload && oldReload.parentNode) oldReload.parentNode.removeChild(oldReload);
+    const oldTelemetryMenu = document.getElementById(TELEMETRY_MENU_ID);
+    if (oldTelemetryMenu && oldTelemetryMenu.parentNode) {
+      oldTelemetryMenu.parentNode.removeChild(oldTelemetryMenu);
+    }
+    const oldExtMenu = document.getElementById(EXTENSIONS_MENU_ID);
+    if (oldExtMenu && oldExtMenu.parentNode) {
+      oldExtMenu.parentNode.removeChild(oldExtMenu);
+    }
     window.__GEMINI_DESKTOP_HUD_INSTALLED__ = false;
   };
 

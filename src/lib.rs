@@ -9,6 +9,8 @@ use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEven
 
 const GEMINI_URL: &str = "https://gemini.google.com";
 
+const DEBLOAT_TELEMETRY_SCRIPT: &str = include_str!("../inject/debloat_telemetry.js");
+const WATERMARK_REMOVER_SCRIPT: &str = include_str!("../inject/watermark_remover.js");
 const DEVTOOLS_SHORTCUT_SCRIPT: &str = include_str!("../inject/devtools_shortcut.js");
 const ANTI_LAG_SCRIPT: &str = include_str!("../inject/anti_lag.js");
 const THEME_HUD_SCRIPT: &str = include_str!("../inject/theme_hud.js");
@@ -133,7 +135,11 @@ fn hot_reload_dev_scripts(window: WebviewWindow) -> Result<(), String> {
       if (typeof window.__GEMINI_DESKTOP_HUD_CLEANUP__ === 'function') {
         try { window.__GEMINI_DESKTOP_HUD_CLEANUP__(); } catch (_) {}
       }
+      if (typeof window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__ === 'function') {
+        try { window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__(); } catch (_) {}
+      }
       window.__GEMINI_DESKTOP_ANTILAG_INSTALLED__ = false;
+      window.__GEMINI_DESKTOP_WATERMARK_INSTALLED__ = false;
       window.__GEMINI_DESKTOP_HUD_INSTALLED__ = false;
       ['gd-anti-lag-style','gd-theme-layout-style','gd-hud-host','gd-focus-window-bar'].forEach(function(id){
         var el = document.getElementById(id);
@@ -142,12 +148,14 @@ fn hot_reload_dev_scripts(window: WebviewWindow) -> Result<(), String> {
     "#;
     window.eval(reset_js).map_err(|e| e.to_string())?;
 
-    for file in ["anti_lag.js", "theme_hud.js"] {
+    for file in ["watermark_remover.js", "anti_lag.js", "theme_hud.js"] {
         let script = std::fs::read_to_string(root.join(file))
             .map_err(|err| format!("failed to read inject/{file}: {err}"))?;
         window.eval(&script).map_err(|e| e.to_string())?;
     }
-    eprintln!("[gemini-desktop] Hot-reloaded inject/anti_lag.js & inject/theme_hud.js from disk");
+    eprintln!(
+        "[gemini-desktop] Hot-reloaded watermark_remover.js, anti_lag.js & theme_hud.js from disk"
+    );
     Ok(())
 }
 
@@ -213,6 +221,8 @@ pub fn run() {
                 .maximized(initial_maximized)
                 .data_directory(webview_data_dir)
                 .user_agent(&user_agent)
+                .initialization_script(DEBLOAT_TELEMETRY_SCRIPT)
+                .initialization_script(WATERMARK_REMOVER_SCRIPT)
                 .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
                 .initialization_script(ANTI_LAG_SCRIPT)
                 .initialization_script(THEME_HUD_SCRIPT)

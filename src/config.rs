@@ -154,6 +154,12 @@ impl AppConfig {
 /// before the WebView is constructed. Respects variables already set by the user's shell.
 #[cfg(target_os = "linux")]
 pub fn apply_linux_env(config: &AppConfig) {
+    // Limit glibc malloc arenas for spawned WebKitWebProcess / WebKitNetworkProcess
+    // to curb multi-thread heap fragmentation without affecting JS/rendering speed.
+    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
+        std::env::set_var("MALLOC_ARENA_MAX", "2");
+    }
+
     if config.linux.disable_dmabuf_renderer
         && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
     {

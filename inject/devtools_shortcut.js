@@ -128,6 +128,11 @@
       inputEditorChain: editor ? ancestorChain(editor, 16) : [],
       inputStyledNodes: inputDescendants,
       overlayNodes: overlayNodes,
+      telemetryStats:
+        window.__GEMINI_DESKTOP_TELEMETRY__ &&
+        typeof window.__GEMINI_DESKTOP_TELEMETRY__.getStats === "function"
+          ? window.__GEMINI_DESKTOP_TELEMETRY__.getStats()
+          : null,
     };
   }
 
