@@ -51,7 +51,8 @@ jobs:
           mkdir -p release-stage
           cp target/release/gemini-desktop release-stage/
           cp icons/icon.png release-stage/gemini-desktop.png
-          cp README.md LICENSE release-stage/
+          cp install-linux.sh README.md LICENSE release-stage/
+          chmod +x release-stage/install-linux.sh
           tar -czf gemini-desktop-rust-${{ matrix.target_name }}.tar.gz -C release-stage .
 
       - name: Package Windows archive

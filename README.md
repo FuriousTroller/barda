@@ -104,9 +104,15 @@ Example `config.json` on Linux:
 
 ---
 
-## GNOME `.desktop` Entry Template (Arch / CachyOS)
+## GNOME `.desktop` Entry & Icon (Arch / CachyOS Wayland)
 
-Install the release binary and icon, then create `~/.local/share/applications/gemini-desktop.desktop`:
+On Linux Wayland, GNOME reads the Dock & Launcher icon from your `.desktop` entry (`StartupWMClass=gemini-desktop`). Run the included installer script after `cargo build --release`:
+
+```bash
+./install-linux.sh
+```
+
+Or install manually into `~/.local/share/applications/gemini-desktop.desktop`:
 
 ```bash
 install -Dm755 target/release/gemini-desktop ~/.local/bin/gemini-desktop
