@@ -7,15 +7,17 @@ A lightweight, debloated cross-platform desktop wrapper for [Google Gemini](http
 ## Features
 
 ### Native Shell & Session Persistence
-- **Ultra-lightweight WebView**: Runs natively on `webkit2gtk-4.1` (Linux / GNOME Wayland) and `WebView2` (Windows), stripped release binary ~7.9 MB with LTO.
+- **Ultra-lightweight WebView**: Runs natively on `webkit2gtk-4.1` (Linux / GNOME Wayland), `WebView2` (Windows), and `WKWebView` (macOS), stripped release binary ~8 MB with LTO.
 - **Persistent Login & Window State**: Cookies, Google OAuth sessions, IndexedDB, logical window size (HiDPI-aware), and maximized state are persisted via Tauri's cross-platform path APIs (`app_data_dir()` / `app_config_dir()`).
 - **Direct Downloads + Inline Reveal**: Saves downloaded images cleanly to your system `Downloads` folder (sanitized, auto-deduplicated) and injects a mini **Open in Files** button directly inside Gemini's `"Image downloaded"` toast.
 - **Google OAuth & External Links**: Keeps Gemini, regional Google OAuth redirects, and embedded internal widgets inside the WebView while routing all external links to your system default browser via `tauri-plugin-opener`.
-- **Sidebar Reload Button**: Native-styled reload button right next to Search in the left sidebar.
+- **Native Split View (`Ctrl + \`)**: Open two independent Gemini chats side-by-side in one window (isolated processes, shared login & live theme sync, zero idle RAM when closed) with a lag-free ghost-preview divider (**`Shift`** snaps to `25% / 50% / 75%`, **Right-click** cancels).
+- **Windows-Style Middle-Click Autoscroll (Linux & macOS)**: Smooth click-toggle & hold-drag middle-click scrolling on platforms without native WebView autoscroll, while preserving middle-click links and input paste.
+- **Sidebar Reload & Split Buttons**: Native-styled buttons matched dynamically to Gemini's Search icon in both desktop and compact drawer modes.
 
 ### Theme, Layout & Glassmorphism HUD (Isolated Shadow DOM)
 - **Seamless Settings Integration**: Click **Settings → Theme** (or press **`Ctrl + ,`**) to open a centered Material-3 dialog consistent with Google Gemini's UI — zero `.innerHTML` (100% Trusted Types CSP safe).
-- **Gemini Defaults + Color Themes**: Keep native **System**, **Light**, and **Dark** modes, or switch live to **OLED Black**, **Catppuccin Mocha**, **Nord Frost**, **Tokyo Night**, or **Glass Dark**.
+- **Gemini Defaults + 6 Color Themes**: Keep native **System**, **Light**, and **Dark** modes, or switch live to **OLED Black**, **Catppuccin Mocha**, **Nord Frost**, **Tokyo Night**, **Glass Dark**, or **Stained Green** (dark obsidian & botanical emerald ambient glass gradient).
 - **Custom Background & Glassy Effect**: Pick any custom hex background color (auto-adjusts surface contrast) and toggle **Glassy effect (Glassmorphism)** with adjustable blur intensity across floating menus, the model switcher, the scroll-to-bottom button, the rounded prompt pill, and the Theme modal.
 - **Conversation Width & Typography**: Slide conversation width symmetrically from `760px (Default)` up to `100% (Full)` (reclaiming left/right whitespace), match prompt box width, and customize font size (`13px`–`22px`) and font family live.
 - **Dual Persistence**: Instant startup via `localStorage`, synced automatically to `config.json` through Tauri v2 ACL-secured IPC commands.
@@ -43,10 +45,12 @@ A lightweight, debloated cross-platform desktop wrapper for [Google Gemini](http
 
 | Shortcut | Action |
 | --- | --- |
+| `Ctrl + \` | Toggle native side-by-side **Split View** (2 chats in 1 window; drag seam to resize, `Shift` snaps `25/50/75%`, Right-click cancels) |
 | `Ctrl + ,` | Open / close **Theme & Appearance** modal |
 | `Ctrl + ;` | Open / close **Extensions** modal |
 | `Ctrl + .` | Open / close **Telemetry & Debloat** modal |
 | `Ctrl + R` | Reload Gemini page |
+| `Middle-click` *(Linux/macOS)* | Windows-style smooth **Autoscroll** (click-toggle or hold-drag; `Esc` / click / wheel to stop) |
 | `Esc` | Close active modal |
 | `F12` or `Ctrl + Shift + I` | Toggle WebView DevTools (debug builds, or release when `"devtools": true` in `config.json`) |
 | `F8` *(debug build)* | Dump privacy-safe DOM layout geometry & telemetry stats to `dom_layout_dump.json` |
@@ -155,6 +159,21 @@ Refresh the desktop database if needed:
 ```bash
 update-desktop-database ~/.local/share/applications
 ```
+
+---
+
+## Prebuilt Releases (Linux, Windows & macOS)
+
+Download ready-to-run packages from the [GitHub Releases](https://github.com/FuriousTroller/gemini-debloated/releases) page:
+
+- **Linux AppImage**: `gemini-debloated-linux-x86_64.AppImage` (`chmod +x` and run on any x86_64 distro).
+- **Linux Archive**: `gemini-debloated-linux-x86_64.tar.gz` (extract and run `./install-linux.sh` for GNOME icon/menu integration).
+- **Arch Linux / CachyOS (AUR template)**: see [packaging/aur/PKGBUILD](packaging/aur/PKGBUILD) (`gemini-debloated-bin`).
+- **Windows**: `gemini-debloated-windows-x86_64.zip` (requires Microsoft Edge WebView2 Runtime, built into Windows 10/11).
+- **macOS (Apple Silicon & Intel Universal)**: `gemini-debloated-macos-universal.dmg`. Since the free community build is unsigned, run once after dragging `Gemini.app` to Applications:
+  ```bash
+  xattr -cr /Applications/Gemini.app
+  ```
 
 ---
 

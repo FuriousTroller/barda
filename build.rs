@@ -10,6 +10,10 @@ fn main() {
         "reveal_last_download",
         "copy_png_to_clipboard",
         "trim_webview_memory",
+        "toggle_split_view",
+        "get_split_view_state",
+        "set_split_ratio",
+        "broadcast_split_drag",
         "save_dom_layout_dump",
         "hot_reload_dev_scripts",
     ]);

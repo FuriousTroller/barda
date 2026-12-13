@@ -3,6 +3,7 @@
   "identifier": "default",
   "description": "Allow the main Gemini window access to core Tauri IPC and app commands.",
   "windows": ["main"],
+  "webviews": ["main", "split"],
   "remote": {
     "urls": [
       "https://gemini.google.com/*",
@@ -19,6 +20,10 @@
     "allow-reveal-last-download",
     "allow-copy-png-to-clipboard",
     "allow-trim-webview-memory",
+    "allow-toggle-split-view",
+    "allow-get-split-view-state",
+    "allow-set-split-ratio",
+    "allow-broadcast-split-drag",
     "allow-save-dom-layout-dump",
     "allow-hot-reload-dev-scripts"
   ]

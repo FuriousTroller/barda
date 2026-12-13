@@ -30,6 +30,23 @@
         return;
       }
 
+      // Ctrl+\: toggle native side-by-side Split View (2 chats in 1 window)
+      if (
+        !event.repeat &&
+        (event.ctrlKey || event.metaKey) &&
+        !event.shiftKey &&
+        !event.altKey &&
+        (key === "\\" || event.code === "Backslash")
+      ) {
+        const invoke = getInvoke();
+        if (typeof invoke === "function") {
+          event.preventDefault();
+          event.stopPropagation();
+          invoke("toggle_split_view").catch(function () {});
+        }
+        return;
+      }
+
       const isF12 = key === "F12";
       const isCtrlShiftI =
         (event.ctrlKey || event.metaKey) && event.shiftKey && (key === "I" || key === "i");

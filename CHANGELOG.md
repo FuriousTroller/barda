@@ -2,6 +2,28 @@
 
 All notable changes to **Gemini Debloated** are documented in this file.
 
+## [0.3.1] - 2026-12-13
+
+### Native Split View (2 Chats Side-by-Side)
+- **Dual-WebView Split Screen (`Ctrl + \`)**: Open two independent Gemini chats side-by-side in one native window via Tauri v2 child WebViews (`Window::add_child`) or the new **Split View** button next to Reload & Search in the sidebar.
+- **Zero-Idle-Cost Process Model**: Each pane runs in its own isolated `WebKitWebProcess` (no single-thread scrolling or streaming lag between chats), shares your Google session & live theme/glass changes automatically, and destroys the 2nd WebView process completely when closed to reclaim 100% of its memory.
+- **Lag-Free Ghost-Preview Resizable Divider**: Drag the center seam to resize both panes freely (`20%–80%`) with a single dimmed GPU-composited preview bar at your cursor — both WebViews resize **once** on release with zero live-reflow stutter.
+  - Hold **`Shift`** while dragging to snap cleanly to **`25%` / `50%` / `75%`** with visual snap guides.
+  - Press **Right-click** (or `Esc`) while dragging to cancel immediately and restore the previous split without resizing.
+- **Responsive Compact Sidebar Icons**: Split View & Reload buttons automatically match Gemini's native Search button size in both desktop and narrow split-screen drawer layouts.
+
+### Input & Navigation
+- **Windows-Style Middle-Click Autoscroll (Linux & macOS)**: Added smooth middle-click autoscroll (supporting both click-to-toggle and hold-and-drag modes with directional cursor & anchor badge) on platforms without native WebView autoscroll, while preserving middle-click link opening and Linux primary-selection paste inside text inputs.
+
+### Theme & Visual Polish
+- **New `Stained Green` Theme Preset**: Added a 6th color theme featuring a sleek dark obsidian-black & botanical emerald/mint ambient gradient built for Glassmorphism (zero images, pure CSS).
+- **Theme Consistency Audit & Markdown Code-Block Fix**:
+  - Removed the black outer padding ring around Markdown `.code-block-decoration` headers so code headers sit flush edge-to-edge inside rounded code containers.
+  - Unified GM3 container tokens, inline `<code>` pills, Markdown table headers/borders, native `scrollbar-color`, Focus Mode bar colors, Settings modal track/accent variables, custom background glass compositing, and snackbar blur across all themes.
+
+### Cross-Platform Packaging
+- **macOS Universal `.dmg` & Linux `.AppImage`**: Extended GitHub Actions release builds to publish **Linux `.AppImage`** alongside `.tar.gz`, **Windows `.zip`**, and **macOS Universal (Apple Silicon + Intel) `.dmg`** (with bundled `icons/icon.icns`), plus an Arch Linux AUR `PKGBUILD` template (`packaging/aur/PKGBUILD`).
+
 ## [0.2.1] - 2026-12-13
 
 ### Renamed

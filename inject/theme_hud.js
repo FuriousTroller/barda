@@ -20,7 +20,7 @@
   const FULL_WIDTH_SENTINEL = 1640;
 
   const DEFAULT_PREFS = {
-    // "system" | "light" | "dark" | "oled" | "catppuccin" | "nord" | "tokyo" | "glass"
+    // "system" | "light" | "dark" | "oled" | "catppuccin" | "nord" | "tokyo" | "glass" | "stained_green"
     theme: "system",
     customBg: "", // optional "#rrggbb" override
     glassyEffect: true, // frosted glassmorphism on menus, prompt pill, popups & modal
@@ -168,7 +168,7 @@
       name: "Glass Dark",
       desc: "Ambient frosted blur",
       swatches: ["#0d111a", "#1c2541", "#7dd3fc"],
-      glass: true,
+      glass: "mesh",
       colors: {
         isLight: false,
         bg: "#0b0f19",
@@ -183,6 +183,27 @@
         border: "rgba(255, 255, 255, 0.14)",
         codeBg: "#080b14",
         userBubble: "#24304c",
+      },
+    },
+    stained_green: {
+      name: "Stained Green",
+      desc: "Botanical emerald & black glass",
+      swatches: ["#050a07", "#113822", "#4ade80"],
+      glass: "stained-green",
+      colors: {
+        isLight: false,
+        bg: "#050a07",
+        surface: "#08120c",
+        surfaceLow: "#060e09",
+        surfaceMid: "#0e2217",
+        surfaceHigh: "#143020",
+        text: "#e9f7ee",
+        muted: "#94bda3",
+        accent: "#4ade80",
+        accentText: "#04200e",
+        border: "rgba(134, 239, 172, 0.16)",
+        codeBg: "#040906",
+        userBubble: "#122c1d",
       },
     },
   };
@@ -334,7 +355,7 @@
 
   function resolveActivePalette() {
     let base = null;
-    let isGlass = false;
+    let glassKind = "";
 
     if (prefs.theme === "light") {
       base = GEMINI_LIGHT;
@@ -344,7 +365,7 @@
       base = systemPrefersDark() ? GEMINI_DARK : GEMINI_LIGHT;
     } else if (COLOR_PRESETS[prefs.theme]) {
       base = COLOR_PRESETS[prefs.theme].colors;
-      isGlass = !!COLOR_PRESETS[prefs.theme].glass;
+      glassKind = COLOR_PRESETS[prefs.theme].glass || "";
     } else {
       base = GEMINI_DARK;
     }
@@ -352,7 +373,8 @@
     if (isHexColor(prefs.customBg)) {
       return {
         palette: derivePaletteFromCustomBg(prefs.customBg.trim(), base),
-        isGlass: isGlass,
+        isGlass: false,
+        glassKind: "",
         isOverride: true,
       };
     }
@@ -360,7 +382,7 @@
     // For "system", only override colors if user picked a custom background;
     // for "light" and "dark", explicitly enforce Gemini's native Light/Dark tokens & body classes.
     const isOverride = prefs.theme !== "system";
-    return { palette: base, isGlass: isGlass, isOverride: isOverride };
+    return { palette: base, isGlass: !!glassKind, glassKind: glassKind, isOverride: isOverride };
   }
 
   function sanitizePrefs(raw) {
@@ -511,6 +533,7 @@
     const resolved = resolveActivePalette();
     const c = resolved.palette;
     const isGlass = resolved.isGlass;
+    const glassKind = resolved.glassKind || "";
     const widthCss = getChatWidthCssValue();
     const isWide = prefs.chatWidth > 760;
     const opacityAlpha = 0.82;
@@ -687,8 +710,9 @@
       }
       ${prefs.hideUpgradeUltra ? ".settings-upgrade-menu-item { display: none !important; }" : ""}
 
-      /* Native-styled Reload button matched to Gemini's 32px Search & Collapse icons */
-      #gd-sidebar-reload-btn {
+      /* Native-styled Reload & Split View buttons dynamically matched to Gemini's Search icon */
+      #gd-sidebar-reload-btn,
+      #gd-sidebar-split-btn {
         appearance: none;
         display: inline-flex;
         align-items: center;
@@ -707,14 +731,187 @@
         transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
       }
 
-      #gd-sidebar-reload-btn:hover {
+      #gd-sidebar-reload-btn:hover,
+      #gd-sidebar-split-btn:hover {
         background-color: rgba(128, 128, 128, 0.16);
         color: var(--gd-on-surface, #e3e3e3);
         opacity: 1;
       }
 
-      #gd-sidebar-reload-btn:active {
+      #gd-sidebar-split-btn[data-active="1"] {
+        color: var(--gd-accent, #a8c7fa);
+        background-color: color-mix(in srgb, var(--gd-accent, #a8c7fa) 16%, transparent);
+        opacity: 1;
+      }
+
+      #gd-sidebar-reload-btn:active,
+      #gd-sidebar-split-btn:active {
         transform: scale(0.92);
+      }
+
+      html[data-gd-split-pane="right"] body {
+        border-left: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.12)) !important;
+        box-sizing: border-box !important;
+      }
+
+      html[data-gd-split-dragging="1"],
+      html[data-gd-split-dragging="1"] * {
+        cursor: col-resize !important;
+        user-select: none !important;
+        -webkit-user-select: none !important;
+      }
+
+      #gd-split-grab-handle {
+        position: fixed;
+        top: 0;
+        bottom: 0;
+        width: 7px;
+        z-index: 2147483640;
+        cursor: col-resize;
+        touch-action: none;
+        user-select: none;
+        -webkit-user-select: none;
+        background: transparent;
+      }
+
+      #gd-split-grab-handle[data-side="right"] {
+        right: 0;
+      }
+
+      #gd-split-grab-handle[data-side="left"] {
+        left: 0;
+      }
+
+      #gd-split-grab-handle::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        width: 3px;
+        height: 48px;
+        border-radius: 9999px;
+        transform: translateY(-50%);
+        background: var(--gd-accent, #a8c7fa);
+        box-shadow: 0 0 10px color-mix(in srgb, var(--gd-accent, #a8c7fa) 70%, transparent);
+        opacity: 0;
+        transition: opacity 140ms ease, height 140ms ease;
+        pointer-events: none;
+      }
+
+      #gd-split-grab-handle[data-side="right"]::after {
+        right: 1px;
+      }
+
+      #gd-split-grab-handle[data-side="left"]::after {
+        left: 1px;
+      }
+
+      #gd-split-grab-handle:hover::after {
+        opacity: 0.92;
+        height: 76px;
+      }
+
+      html[data-gd-split-dragging="1"] #gd-split-grab-handle::after {
+        opacity: 0 !important;
+      }
+
+      #gd-split-drag-overlay {
+        position: fixed;
+        inset: 0;
+        z-index: 2147483644;
+        display: none;
+        pointer-events: none;
+        overflow: hidden;
+        user-select: none;
+        -webkit-user-select: none;
+      }
+
+      #gd-split-drag-overlay[data-open="1"] {
+        display: block;
+      }
+
+      #gd-split-drag-scrim {
+        position: absolute;
+        inset: 0;
+        background: rgba(0, 0, 0, 0.38);
+      }
+
+      .gd-split-snap-tick {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 1px;
+        background: rgba(255, 255, 255, 0.24);
+        opacity: 0;
+        will-change: transform;
+      }
+
+      #gd-split-drag-overlay[data-snapped="1"] .gd-split-snap-tick {
+        opacity: 1;
+      }
+
+      #gd-split-drag-overlay[data-snapped="1"] .gd-split-snap-tick[data-active="1"] {
+        width: 2px;
+        background: var(--gd-accent, #a8c7fa);
+        box-shadow: 0 0 12px color-mix(in srgb, var(--gd-accent, #a8c7fa) 85%, transparent);
+      }
+
+      #gd-split-drag-line {
+        position: absolute;
+        top: 0;
+        bottom: 0;
+        left: 0;
+        width: 3px;
+        margin-left: -1.5px;
+        background: var(--gd-accent, #a8c7fa);
+        box-shadow: 0 0 16px color-mix(in srgb, var(--gd-accent, #a8c7fa) 78%, transparent), 0 0 2px rgba(255, 255, 255, 0.7);
+        will-change: transform;
+      }
+
+      #gd-split-drag-line::after {
+        content: "";
+        position: absolute;
+        top: 50%;
+        left: 50%;
+        width: 7px;
+        height: 58px;
+        transform: translate(-50%, -50%);
+        border-radius: 9999px;
+        background: var(--gd-accent, #a8c7fa);
+        box-shadow: 0 0 18px color-mix(in srgb, var(--gd-accent, #a8c7fa) 88%, transparent);
+      }
+
+      #gd-split-drag-badge {
+        position: absolute;
+        top: 50%;
+        left: 0;
+        margin-top: -78px;
+        transform: translate3d(var(--gd-drag-badge-x, -9999px), 0, 0) translateX(-50%);
+        display: inline-flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 3px;
+        padding: 8px 14px;
+        border-radius: 14px;
+        background: color-mix(in srgb, var(--gd-surface-low, #1e1f20) 92%, black);
+        color: var(--gd-on-surface, #e3e3e3);
+        border: 1px solid color-mix(in srgb, var(--gd-accent, #a8c7fa) 55%, transparent);
+        box-shadow: 0 10px 28px rgba(0, 0, 0, 0.52);
+        font-family: "Google Sans", "Roboto", system-ui, sans-serif;
+        white-space: nowrap;
+        will-change: transform;
+      }
+
+      .gd-split-badge-ratio {
+        font-size: 13px;
+        font-weight: 600;
+        letter-spacing: 0.02em;
+      }
+
+      .gd-split-badge-hint {
+        font-size: 10.5px;
+        color: var(--gd-on-surface-muted, #c4c7c5);
+        opacity: 0.88;
       }
     `;
 
@@ -762,13 +959,20 @@
 
     if (resolved.isOverride) {
       const surfaceMain = isGlass
-        ? hexToRgba(c.surface, opacityAlpha * 0.62)
+        ? hexToRgba(c.surface, opacityAlpha * 0.56)
         : c.surface;
       const surfaceLow = isGlass
-        ? hexToRgba(c.surfaceLow, Math.min(0.92, opacityAlpha * 0.74))
+        ? hexToRgba(c.surfaceLow, Math.min(0.9, opacityAlpha * 0.72))
         : c.surfaceLow;
       const surfaceMid = pillSurfaceColor;
       const surfaceHigh = menuSurfaceColor;
+      const accentTintBg = hexToRgba(
+        isHexColor(c.accent) ? c.accent : "#a8c7fa",
+        c.isLight ? 0.16 : 0.2
+      );
+      const userBubbleBg = glassOn
+        ? hexToRgba(c.userBubble, c.isLight ? 0.85 : 0.78)
+        : c.userBubble;
 
       css += `
         :root,
@@ -788,6 +992,10 @@
           --gem-sys-color--on-surface-variant: ${c.muted} !important;
           --gem-sys-color--primary: ${c.accent} !important;
           --gem-sys-color--on-primary: ${c.accentText} !important;
+          --gem-sys-color--primary-container: ${accentTintBg} !important;
+          --gem-sys-color--on-primary-container: ${c.text} !important;
+          --gem-sys-color--secondary-container: ${accentTintBg} !important;
+          --gem-sys-color--on-secondary-container: ${c.text} !important;
           --gem-sys-color--outline: ${c.border} !important;
           --gem-sys-color--outline-variant: ${c.border} !important;
 
@@ -799,6 +1007,10 @@
           --gm3-sys-color-on-surface: ${c.text} !important;
           --gm3-sys-color-on-surface-variant: ${c.muted} !important;
           --gm3-sys-color-primary: ${c.accent} !important;
+          --gm3-sys-color-primary-container: ${accentTintBg} !important;
+          --gm3-sys-color-on-primary-container: ${c.text} !important;
+          --gm3-sys-color-secondary-container: ${accentTintBg} !important;
+          --gm3-sys-color-on-secondary-container: ${c.text} !important;
 
           --bard-color-surface: ${surfaceMain} !important;
           --bard-color-main-background: ${surfaceMain} !important;
@@ -809,7 +1021,8 @@
           --bard-color-on-surface: ${c.text} !important;
           --bard-color-on-surface-variant: ${c.muted} !important;
           --bard-color-code-block-background: ${c.codeBg} !important;
-          --bard-color-user-query-bubble: ${c.userBubble} !important;
+          --bard-color-inline-code-background: ${c.codeBg} !important;
+          --bard-color-user-query-bubble: ${userBubbleBg} !important;
 
           --mat-app-background-color: ${c.bg} !important;
           --mat-sidenav-container-background-color: ${isGlass ? "transparent" : surfaceMain} !important;
@@ -819,6 +1032,7 @@
           --mdc-menu-container-color: ${surfaceHigh} !important;
           --mat-dialog-container-color: ${surfaceHigh} !important;
           --mdc-dialog-container-color: ${surfaceHigh} !important;
+          scrollbar-color: ${c.border} transparent;
         }
 
         html,
@@ -835,7 +1049,26 @@
         mat-sidenav-container,
         mat-sidenav-content {
           background-color: ${isGlass ? "transparent" : surfaceMain} !important;
+          ${isGlass ? "background-image: none !important;" : ""}
           color: ${c.text} !important;
+        }
+
+        ${
+          isGlass
+            ? `
+        /* Remove Gemini's default blue zero-state glow so custom glass meshes stay color-pure */
+        chat-window,
+        chat-window-content,
+        .chat-container,
+        .chat-history-scroll-container,
+        infinite-scroller,
+        zero-state,
+        .zero-state-container {
+          background-color: transparent !important;
+          background-image: none !important;
+        }
+        `
+            : ""
         }
 
         bard-sidenav,
@@ -933,12 +1166,12 @@
         }
 
         .user-query-bubble-with-background {
-          background-color: ${glassOn ? hexToRgba(c.userBubble, c.isLight ? 0.85 : 0.78) : c.userBubble} !important;
+          background-color: ${userBubbleBg} !important;
           color: ${c.text} !important;
           border: ${glassOn ? "1px solid " + c.border : "none"} !important;
         }
 
-        /* Fix dark gray fade behind the expand chevron ("v") on long user prompt bubbles */
+        /* Fix mismatched fade behind the expand chevron ("v") on long user prompt bubbles */
         user-query [class*="gradient"],
         user-query [class*="fade"],
         user-query .toggle-button-gradient,
@@ -946,20 +1179,48 @@
         .user-query-bubble-with-background [class*="gradient"],
         .user-query-bubble-with-background [class*="fade"],
         .user-query-bubble-with-background::after {
-          background: linear-gradient(to right, transparent, ${c.userBubble} 48%) !important;
+          background: linear-gradient(to right, transparent, ${userBubbleBg} 52%) !important;
         }
 
         user-query .expand-button,
         user-query button[aria-label*="Expand" i],
         user-query button[aria-label*="Show more" i],
         .user-query-bubble-with-background button {
-          background-color: ${c.userBubble} !important;
+          background-color: ${userBubbleBg} !important;
+          color: ${c.text} !important;
         }
 
-        /* Unified rounded code block container */
+        /* Harmonize inline code pills & Markdown tables with active theme */
+        .markdown :not(pre) > code,
+        message-content :not(pre) > code {
+          background-color: ${c.codeBg} !important;
+          color: ${c.text} !important;
+          border: 1px solid ${c.border} !important;
+          border-radius: 6px !important;
+        }
+
+        .markdown table,
+        .table-block table {
+          border-color: ${c.border} !important;
+        }
+
+        .markdown table th,
+        .table-block table th {
+          background-color: ${c.surfaceMid} !important;
+          color: ${c.text} !important;
+          border-color: ${c.border} !important;
+        }
+
+        .markdown table td,
+        .table-block table td {
+          border-color: ${c.border} !important;
+        }
+
+        /* Unified rounded code block container (flush edge-to-edge header bar, zero outer black ring) */
         code-block {
           background: transparent !important;
           border: none !important;
+          padding: 0 !important;
         }
 
         code-block .code-block,
@@ -967,6 +1228,7 @@
           background-color: ${c.codeBg} !important;
           border: 1px solid ${c.border} !important;
           border-radius: 16px !important;
+          padding: 0 !important;
           overflow: hidden !important;
         }
 
@@ -976,14 +1238,24 @@
           color: ${c.muted} !important;
           border-bottom: 1px solid ${c.border} !important;
           border-radius: 0 !important;
+          margin: 0 !important;
+          padding: 8px 14px !important;
         }
 
-        code-block .formatted-code-block-internal-container,
-        code-block pre,
-        .code-block pre {
+        code-block .formatted-code-block-internal-container {
           background-color: ${c.codeBg} !important;
           border: none !important;
           border-radius: 0 !important;
+          margin: 0 !important;
+          padding: 12px 16px !important;
+        }
+
+        code-block pre,
+        .code-block pre {
+          background-color: transparent !important;
+          border: none !important;
+          border-radius: 0 !important;
+          margin: 0 !important;
         }
 
         code-block code,
@@ -992,7 +1264,7 @@
         }
       `;
 
-      if (isGlass) {
+      if (glassKind === "mesh") {
         const meshStrength = (0.18 + (1 - opacityAlpha) * 0.25).toFixed(2);
         css += `
           body {
@@ -1003,6 +1275,22 @@
               radial-gradient(55% 50% at 52% 92%, rgba(168, 85, 247, ${meshStrength}), transparent 72%) !important;
             background-size: 100% 100% !important;
             background-repeat: no-repeat !important;
+          }
+        `;
+      } else if (glassKind === "stained-green") {
+        // Silky modern deep black + botanical emerald/mint glass mesh (zero grid lines, pure CSS)
+        css += `
+          body {
+            background-color: ${c.bg} !important;
+            background-image:
+              radial-gradient(58% 52% at 14% 12%, rgba(34, 197, 94, 0.25), transparent 68%),
+              radial-gradient(52% 48% at 86% 16%, rgba(16, 185, 129, 0.22), transparent 66%),
+              radial-gradient(56% 46% at 52% 94%, rgba(132, 204, 22, 0.15), transparent 70%),
+              radial-gradient(40% 36% at 32% 58%, rgba(20, 83, 45, 0.26), transparent 72%),
+              linear-gradient(155deg, rgba(5, 16, 10, 0.45) 0%, rgba(4, 8, 6, 0.72) 52%, rgba(6, 22, 13, 0.5) 100%) !important;
+            background-size: 100% 100% !important;
+            background-repeat: no-repeat !important;
+            background-attachment: fixed !important;
           }
         `;
       }
@@ -1226,6 +1514,7 @@
         ${floatingActionBtnSelectors},
         iframe[data-gd-account-iframe="1"],
         gem-menu,
+        .mdc-snackbar__surface,
         .cdk-overlay-container .mat-mdc-menu-panel,
         .cdk-overlay-container .mat-mdc-select-panel,
         .cdk-overlay-container .mat-mdc-dialog-surface,
@@ -1863,6 +2152,452 @@
   }
 
   const RELOAD_BTN_ID = "gd-sidebar-reload-btn";
+  const SPLIT_BTN_ID = "gd-sidebar-split-btn";
+  const SPLIT_HANDLE_ID = "gd-split-grab-handle";
+  const SPLIT_OVERLAY_ID = "gd-split-drag-overlay";
+  const SPLIT_SNAP_POINTS = [0.25, 0.5, 0.75];
+  function isRightSplitPane() {
+    return window.__GEMINI_DESKTOP_SPLIT_PANE__ === "right";
+  }
+  let splitViewOpen = false;
+  let splitViewRatio = 0.5;
+  let splitDragLocalActive = false;
+  let splitDragOverlayVisible = false;
+  let splitDragPointerId = null;
+  let splitDragRatio = 0.5;
+  let splitDragSnapped = false;
+  let splitDragLastWindowX = null;
+  let splitDragLastSentRatio = -1;
+  let splitDragLastSentSnapped = null;
+  let splitDragRaf = 0;
+  let splitDragPendingArgs = null;
+  let suppressContextMenuUntil = 0;
+  let splitDragOverlayEls = null;
+
+  function clampSplitRatio(r) {
+    if (typeof r !== "number" || !isFinite(r)) return 0.5;
+    return Math.min(0.8, Math.max(0.2, r));
+  }
+
+  function getSplitMetrics() {
+    const w = Math.max(1, window.innerWidth || 1);
+    const r = clampSplitRatio(splitViewRatio);
+    if (isRightSplitPane()) {
+      const roomW = w / (1 - r);
+      return { roomW: roomW, offsetX: roomW - w };
+    }
+    return { roomW: w / r, offsetX: 0 };
+  }
+
+  function computeSplitDragRatio(windowX, roomW, shiftHeld) {
+    let ratio = clampSplitRatio(windowX / Math.max(1, roomW));
+    if (shiftHeld) {
+      let best = SPLIT_SNAP_POINTS[0];
+      let bestDist = Math.abs(ratio - best);
+      for (let i = 1; i < SPLIT_SNAP_POINTS.length; i++) {
+        const d = Math.abs(ratio - SPLIT_SNAP_POINTS[i]);
+        if (d < bestDist) {
+          best = SPLIT_SNAP_POINTS[i];
+          bestDist = d;
+        }
+      }
+      ratio = best;
+    }
+    return ratio;
+  }
+
+  function ensureSplitDragOverlay() {
+    if (splitDragOverlayEls && splitDragOverlayEls.root.isConnected) {
+      return splitDragOverlayEls;
+    }
+    const existing = document.getElementById(SPLIT_OVERLAY_ID);
+    if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+
+    const scrim = h("div", { id: "gd-split-drag-scrim" });
+    const ticks = SPLIT_SNAP_POINTS.map(function (pt) {
+      return h("div", {
+        className: "gd-split-snap-tick",
+        "data-snap": String(pt),
+      });
+    });
+    const line = h("div", { id: "gd-split-drag-line" });
+    const ratioLabel = h("div", { className: "gd-split-badge-ratio" }, ["50% · 50%"]);
+    const hintLabel = h("div", { className: "gd-split-badge-hint" }, [
+      "Shift: 25/50/75% · Right-click: cancel",
+    ]);
+    const badge = h("div", { id: "gd-split-drag-badge" }, [ratioLabel, hintLabel]);
+
+    const children = [scrim].concat(ticks, [line, badge]);
+    const root = h(
+      "div",
+      { id: SPLIT_OVERLAY_ID, "data-gd-ui": "1", "data-open": "0", "data-snapped": "0" },
+      children
+    );
+    (document.body || document.documentElement).appendChild(root);
+    splitDragOverlayEls = {
+      root: root,
+      ticks: ticks,
+      line: line,
+      badge: badge,
+      ratioLabel: ratioLabel,
+    };
+    return splitDragOverlayEls;
+  }
+
+  function renderSplitDragOverlay(active, targetRatio, snapped) {
+    splitDragOverlayVisible = !!active;
+    if (document.documentElement) {
+      if (splitDragOverlayVisible) {
+        document.documentElement.setAttribute("data-gd-split-dragging", "1");
+      } else {
+        document.documentElement.removeAttribute("data-gd-split-dragging");
+      }
+    }
+
+    if (!splitDragOverlayVisible) {
+      if (splitDragOverlayEls && splitDragOverlayEls.root) {
+        splitDragOverlayEls.root.setAttribute("data-open", "0");
+        splitDragOverlayEls.root.setAttribute("data-snapped", "0");
+      }
+      return;
+    }
+
+    const els = ensureSplitDragOverlay();
+    const safeRatio = clampSplitRatio(targetRatio);
+    splitDragRatio = safeRatio;
+    splitDragSnapped = !!snapped;
+
+    const metrics = getSplitMetrics();
+    const targetWinX = Math.round(safeRatio * metrics.roomW);
+    const localX = targetWinX - metrics.offsetX;
+    const badgeWinX = Math.max(120, Math.min(metrics.roomW - 120, targetWinX));
+    const badgeLocalX = Math.round(badgeWinX - metrics.offsetX);
+
+    els.root.setAttribute("data-open", "1");
+    els.root.setAttribute("data-snapped", splitDragSnapped ? "1" : "0");
+    els.line.style.transform = "translate3d(" + localX + "px, 0, 0)";
+    els.badge.style.setProperty("--gd-drag-badge-x", badgeLocalX + "px");
+
+    const leftPct = Math.round(safeRatio * 100);
+    const rightPct = 100 - leftPct;
+    els.ratioLabel.textContent = splitDragSnapped
+      ? leftPct + "% · " + rightPct + "%  (Snap)"
+      : leftPct + "% · " + rightPct + "%";
+
+    for (let i = 0; i < SPLIT_SNAP_POINTS.length; i++) {
+      const pt = SPLIT_SNAP_POINTS[i];
+      const tickLocalX = Math.round(pt * metrics.roomW) - metrics.offsetX;
+      els.ticks[i].style.transform = "translate3d(" + tickLocalX + "px, 0, 0)";
+      els.ticks[i].setAttribute(
+        "data-active",
+        splitDragSnapped && Math.abs(safeRatio - pt) < 0.01 ? "1" : "0"
+      );
+    }
+  }
+
+  function sendSplitDragBroadcast(active, ratio, snapped) {
+    const invoke = getTauriInvoke();
+    if (typeof invoke !== "function") return;
+    if (
+      active &&
+      splitDragLastSentSnapped === !!snapped &&
+      Math.abs(ratio - splitDragLastSentRatio) < 0.0008
+    ) {
+      return;
+    }
+    splitDragLastSentRatio = active ? ratio : -1;
+    splitDragLastSentSnapped = active ? !!snapped : null;
+    invoke("broadcast_split_drag", {
+      active: !!active,
+      ratio: clampSplitRatio(ratio),
+      snapped: !!snapped,
+    }).catch(function () {});
+  }
+
+  function scheduleSplitDragPreview(ratio, snapped) {
+    splitDragPendingArgs = { ratio: ratio, snapped: !!snapped };
+    if (splitDragRaf) return;
+    splitDragRaf = window.requestAnimationFrame(function () {
+      splitDragRaf = 0;
+      if (!splitDragPendingArgs || !splitDragOverlayVisible) return;
+      const args = splitDragPendingArgs;
+      splitDragPendingArgs = null;
+      renderSplitDragOverlay(true, args.ratio, args.snapped);
+      sendSplitDragBroadcast(true, args.ratio, args.snapped);
+    });
+  }
+
+  function releaseSplitDragCapture() {
+    if (splitDragPointerId === null) return;
+    const handle = document.getElementById(SPLIT_HANDLE_ID);
+    if (handle && typeof handle.releasePointerCapture === "function") {
+      try {
+        handle.releasePointerCapture(splitDragPointerId);
+      } catch (_) {}
+    }
+    splitDragPointerId = null;
+  }
+
+  function cancelSplitDrag() {
+    if (!splitDragLocalActive && !splitDragOverlayVisible) return;
+    if (splitDragRaf) {
+      window.cancelAnimationFrame(splitDragRaf);
+      splitDragRaf = 0;
+    }
+    splitDragPendingArgs = null;
+    splitDragLocalActive = false;
+    splitDragLastWindowX = null;
+    releaseSplitDragCapture();
+    renderSplitDragOverlay(false, splitViewRatio, false);
+    sendSplitDragBroadcast(false, splitViewRatio, false);
+  }
+
+  function commitSplitDrag(finalRatio) {
+    if (!splitDragLocalActive && !splitDragOverlayVisible) return;
+    if (splitDragRaf) {
+      window.cancelAnimationFrame(splitDragRaf);
+      splitDragRaf = 0;
+    }
+    splitDragPendingArgs = null;
+    splitDragLocalActive = false;
+    splitDragLastWindowX = null;
+    releaseSplitDragCapture();
+    const target = clampSplitRatio(finalRatio);
+    renderSplitDragOverlay(false, target, false);
+    const invoke = getTauriInvoke();
+    if (typeof invoke === "function") {
+      invoke("set_split_ratio", { ratio: target }).catch(function () {
+        sendSplitDragBroadcast(false, splitViewRatio, false);
+      });
+    } else {
+      sendSplitDragBroadcast(false, splitViewRatio, false);
+    }
+  }
+
+  function onSplitHandlePointerDown(ev) {
+    if (!splitViewOpen) return;
+    if (ev.button === 2) {
+      if (splitDragOverlayVisible) {
+        ev.preventDefault();
+        ev.stopPropagation();
+        suppressContextMenuUntil = Date.now() + 450;
+        cancelSplitDrag();
+      }
+      return;
+    }
+    if (ev.button !== 0) return;
+
+    ev.preventDefault();
+    ev.stopPropagation();
+    splitDragLocalActive = true;
+    splitDragPointerId = ev.pointerId;
+    splitDragLastSentRatio = -1;
+    splitDragLastSentSnapped = null;
+
+    const handle = ev.currentTarget;
+    if (handle && typeof handle.setPointerCapture === "function") {
+      try {
+        handle.setPointerCapture(ev.pointerId);
+      } catch (_) {}
+    }
+
+    const metrics = getSplitMetrics();
+    const winX = metrics.offsetX + ev.clientX;
+    splitDragLastWindowX = winX;
+    const snapped = !!ev.shiftKey;
+    const ratio = computeSplitDragRatio(winX, metrics.roomW, snapped);
+    renderSplitDragOverlay(true, ratio, snapped);
+    sendSplitDragBroadcast(true, ratio, snapped);
+  }
+
+  function onSplitDragPointerMove(ev) {
+    if (!splitViewOpen) return;
+    if (!splitDragLocalActive && !splitDragOverlayVisible) return;
+
+    // Right-click pressed while dragging -> cancel cleanly without resizing either pane
+    if ((ev.buttons & 2) !== 0) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressContextMenuUntil = Date.now() + 450;
+      cancelSplitDrag();
+      return;
+    }
+
+    // If LMB was already released outside window without pointerup, cancel safely
+    if ((ev.buttons & 1) === 0) {
+      cancelSplitDrag();
+      return;
+    }
+
+    const metrics = getSplitMetrics();
+    const winX = metrics.offsetX + ev.clientX;
+    splitDragLastWindowX = winX;
+    const snapped = !!ev.shiftKey;
+    const ratio = computeSplitDragRatio(winX, metrics.roomW, snapped);
+    scheduleSplitDragPreview(ratio, snapped);
+  }
+
+  function onSplitDragPointerUp(ev) {
+    if (!splitDragLocalActive && !splitDragOverlayVisible) return;
+    if (ev.button === 2) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressContextMenuUntil = Date.now() + 450;
+      cancelSplitDrag();
+      return;
+    }
+    if (ev.button !== 0) return;
+    ev.preventDefault();
+    ev.stopPropagation();
+    const metrics = getSplitMetrics();
+    const winX = metrics.offsetX + ev.clientX;
+    const ratio = computeSplitDragRatio(winX, metrics.roomW, !!ev.shiftKey);
+    commitSplitDrag(ratio);
+  }
+
+  function onSplitDragMouseDownGlobal(ev) {
+    if (!splitDragOverlayVisible) return;
+    if (ev.button === 2) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      suppressContextMenuUntil = Date.now() + 450;
+      cancelSplitDrag();
+    }
+  }
+
+  function onSplitDragContextMenu(ev) {
+    if (splitDragOverlayVisible || Date.now() < suppressContextMenuUntil) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      if (splitDragOverlayVisible) cancelSplitDrag();
+    }
+  }
+
+  function onSplitDragKeyChange(ev) {
+    if (!splitDragOverlayVisible) return;
+    if (ev.key === "Escape") {
+      ev.preventDefault();
+      ev.stopPropagation();
+      cancelSplitDrag();
+      return;
+    }
+    if (ev.key === "Shift" && splitDragLastWindowX !== null) {
+      const metrics = getSplitMetrics();
+      const snapped = !!ev.shiftKey;
+      const ratio = computeSplitDragRatio(splitDragLastWindowX, metrics.roomW, snapped);
+      renderSplitDragOverlay(true, ratio, snapped);
+      sendSplitDragBroadcast(true, ratio, snapped);
+    }
+  }
+
+  function onSplitDragWindowBlur() {
+    if (splitDragLocalActive) cancelSplitDrag();
+  }
+
+  function syncSplitGrabHandle() {
+    const existing = document.getElementById(SPLIT_HANDLE_ID);
+    if (!splitViewOpen) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      if (splitDragOverlayVisible || splitDragLocalActive) {
+        splitDragLocalActive = false;
+        releaseSplitDragCapture();
+        renderSplitDragOverlay(false, 0.5, false);
+      }
+      return;
+    }
+    if (existing && existing.isConnected) return;
+    const handle = h("div", {
+      id: SPLIT_HANDLE_ID,
+      "data-gd-ui": "1",
+      "data-side": isRightSplitPane() ? "left" : "right",
+      title: "Drag to resize · Shift: snap 25/50/75% · Right-click: cancel",
+    });
+    handle.addEventListener("pointerdown", onSplitHandlePointerDown);
+    (document.body || document.documentElement).appendChild(handle);
+  }
+
+  window.__GD_SPLIT_DRAG__ = function (active, ratio, snapped) {
+    if (!active) {
+      splitDragLocalActive = false;
+      splitDragLastWindowX = null;
+      releaseSplitDragCapture();
+    }
+    renderSplitDragOverlay(!!active, ratio, !!snapped);
+  };
+
+  window.addEventListener("pointermove", onSplitDragPointerMove, true);
+  window.addEventListener("pointerup", onSplitDragPointerUp, true);
+  window.addEventListener("pointercancel", cancelSplitDrag, true);
+  window.addEventListener("mousedown", onSplitDragMouseDownGlobal, true);
+  window.addEventListener("contextmenu", onSplitDragContextMenu, true);
+  window.addEventListener("keydown", onSplitDragKeyChange, true);
+  window.addEventListener("keyup", onSplitDragKeyChange, true);
+  window.addEventListener("blur", onSplitDragWindowBlur);
+
+  function createSplitButton() {
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", "16");
+    svg.setAttribute("height", "16");
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.75");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+
+    const rect = document.createElementNS(svgNS, "rect");
+    rect.setAttribute("x", "3");
+    rect.setAttribute("y", "4");
+    rect.setAttribute("width", "18");
+    rect.setAttribute("height", "16");
+    rect.setAttribute("rx", "2.5");
+    const divider = document.createElementNS(svgNS, "line");
+    divider.setAttribute("x1", "12");
+    divider.setAttribute("y1", "4");
+    divider.setAttribute("x2", "12");
+    divider.setAttribute("y2", "20");
+
+    svg.appendChild(rect);
+    svg.appendChild(divider);
+
+    const btn = h(
+      "button",
+      {
+        id: SPLIT_BTN_ID,
+        type: "button",
+        title: "Split View: 2 chats side-by-side (Ctrl+\\)",
+        "aria-label": "Toggle Split View",
+        "data-gd-ui": "1",
+        "data-active": splitViewOpen ? "1" : "0",
+        onClick: function (ev) {
+          ev.preventDefault();
+          ev.stopPropagation();
+          const invoke = getTauriInvoke();
+          if (typeof invoke === "function") {
+            invoke("toggle_split_view").catch(function () {});
+          }
+        },
+      },
+      [svg]
+    );
+    return btn;
+  }
+
+  function syncSplitButtonState(open, ratio) {
+    splitViewOpen = !!open;
+    if (typeof ratio === "number" && isFinite(ratio)) {
+      splitViewRatio = clampSplitRatio(ratio);
+    }
+    const btn = document.getElementById(SPLIT_BTN_ID);
+    if (btn) {
+      btn.setAttribute("data-active", splitViewOpen ? "1" : "0");
+      btn.title = splitViewOpen
+        ? "Close Split View (Ctrl+\\)"
+        : "Split View: 2 chats side-by-side (Ctrl+\\)";
+    }
+    syncSplitGrabHandle();
+  }
 
   function createReloadButton() {
     const svgNS = "http://www.w3.org/2000/svg";
@@ -1910,7 +2645,7 @@
     const buttons = nav.querySelectorAll("button, a[role='button']");
     for (let i = 0; i < buttons.length; i++) {
       const b = buttons[i];
-      if (b.id === RELOAD_BTN_ID) continue;
+      if (b.id === RELOAD_BTN_ID || b.id === SPLIT_BTN_ID) continue;
       const aria = (b.getAttribute("aria-label") || b.getAttribute("mattooltip") || "").toLowerCase();
       if (
         aria.includes("search") ||
@@ -1927,20 +2662,73 @@
     return null;
   }
 
+  function syncSidebarButtonSizes(searchBtn, splitBtn, reloadBtn) {
+    if (!searchBtn) return;
+    const sr = searchBtn.getBoundingClientRect();
+    let measured = sr.width;
+    if (!(measured >= 24 && measured <= 56)) {
+      const cs = window.getComputedStyle(searchBtn);
+      measured = parseFloat(cs.width) || 32;
+    }
+    const rawSize = measured >= 26 && measured <= 56 ? Math.round(measured) : 32;
+    const btnPx = Math.min(rawSize, 40);
+    const iconPx = Math.max(16, Math.min(22, Math.round(btnPx * 0.54)));
+
+    [splitBtn, reloadBtn].forEach(function (btn) {
+      if (!btn) return;
+      btn.style.width = btnPx + "px";
+      btn.style.height = btnPx + "px";
+      btn.style.minWidth = btnPx + "px";
+      const svg = btn.querySelector("svg");
+      if (svg) {
+        svg.setAttribute("width", String(iconPx));
+        svg.setAttribute("height", String(iconPx));
+      }
+    });
+    if (splitBtn) {
+      splitBtn.style.marginLeft = splitBtn.previousElementSibling ? "6px" : "";
+    }
+  }
+
   function ensureSidebarReloadButton() {
-    const existing = document.getElementById(RELOAD_BTN_ID);
+    const existingReload = document.getElementById(RELOAD_BTN_ID);
+    const existingSplit = document.getElementById(SPLIT_BTN_ID);
     const searchBtn = findSidebarSearchButton();
     if (!searchBtn) return;
 
-    // Insert right next to the Search button's wrapper (e.g. gem-icon-button or button itself)
+    // Insert Split View + Reload buttons right next to the Search button's wrapper
     const anchor = searchBtn.closest("gem-icon-button, search-nav-button") || searchBtn;
     const parent = anchor.parentElement;
     if (!parent) return;
 
-    if (existing && existing.parentElement === parent) return;
-    const btn = existing || createReloadButton();
-    parent.insertBefore(btn, anchor);
+    const splitBtn = existingSplit || createSplitButton();
+    const reloadBtn = existingReload || createReloadButton();
+    if (!existingSplit || existingSplit.parentElement !== parent) {
+      parent.insertBefore(splitBtn, existingReload && existingReload.parentElement === parent ? existingReload : anchor);
+    }
+    if (!existingReload || existingReload.parentElement !== parent) {
+      parent.insertBefore(reloadBtn, anchor);
+    }
+    syncSidebarButtonSizes(searchBtn, splitBtn, reloadBtn);
+    syncSplitButtonState(splitViewOpen, splitViewRatio);
   }
+
+  let sidebarResizeTimer = 0;
+  function onWindowResizeSyncButtons() {
+    if (sidebarResizeTimer) return;
+    sidebarResizeTimer = window.setTimeout(function () {
+      sidebarResizeTimer = 0;
+      const searchBtn = findSidebarSearchButton();
+      if (searchBtn) {
+        syncSidebarButtonSizes(
+          searchBtn,
+          document.getElementById(SPLIT_BTN_ID),
+          document.getElementById(RELOAD_BTN_ID)
+        );
+      }
+    }, 120);
+  }
+  window.addEventListener("resize", onWindowResizeSyncButtons);
 
   const SNACKBAR_FILES_BTN_ID = "gd-snackbar-open-files-btn";
   let lastDownloadInfo = null;
@@ -2217,6 +3005,7 @@
         if (
           t.id === HOST_ID ||
           t.id === RELOAD_BTN_ID ||
+          t.id === SPLIT_BTN_ID ||
           t.id === SNACKBAR_FILES_BTN_ID ||
           (t.closest && t.closest("conversation-container, infinite-scroller, #" + HOST_ID))
         ) {
@@ -2260,7 +3049,7 @@
           menuTimer = null;
 
           if (checkOverlay) enhanceSettingsMenu();
-          if (checkShell && !document.getElementById(RELOAD_BTN_ID)) {
+          if (checkShell) {
             ensureSidebarReloadButton();
           }
           if (checkOverlay || Date.now() <= downloadToastWatchUntil) {
@@ -2752,34 +3541,37 @@
     const blurCss = glassOn ? "blur(" + prefs.glassBlur + "px) saturate(145%)" : "none";
 
     if (palette.isLight) {
+      const accent = isHexColor(palette.accent) ? palette.accent : "#0b57d0";
       host.style.setProperty("--m-surface", glassOn ? hexToRgba(palette.surface || "#ffffff", 0.84) : (palette.surface || "#ffffff"));
       host.style.setProperty("--m-card", glassOn ? hexToRgba(palette.surfaceLow || "#f0f4f9", 0.72) : (palette.surfaceLow || "#f0f4f9"));
       host.style.setProperty("--m-input", palette.bg || "#ffffff");
       host.style.setProperty("--m-text", palette.text || "#1f1f1f");
       host.style.setProperty("--m-muted", palette.muted || "#444746");
-      host.style.setProperty("--m-accent", palette.accent || "#0b57d0");
-      host.style.setProperty("--m-accent-bg", "#d3e3fd");
-      host.style.setProperty("--m-accent-on", "#041e49");
+      host.style.setProperty("--m-accent", accent);
+      host.style.setProperty("--m-accent-bg", hexToRgba(accent, 0.16));
+      host.style.setProperty("--m-accent-on", palette.text || "#1f1f1f");
       host.style.setProperty("--m-border", palette.border || "rgba(31, 31, 31, 0.12)");
       host.style.setProperty("--m-hover", "rgba(31, 31, 31, 0.06)");
-      host.style.setProperty("--m-track", "#c4c7c5");
+      host.style.setProperty("--m-track", palette.surfaceHigh || "#c4c7c5");
       host.style.setProperty("--m-close-border", "rgba(31, 31, 31, 0.55)");
       host.style.setProperty("--m-blur", blurCss);
       host.style.setProperty("--m-shadow", glassOn ? "inset 0 1px 0 rgba(255,255,255,0.75), 0 24px 64px rgba(0,0,0,0.2)" : "0 24px 64px rgba(0,0,0,0.22)");
     } else {
       const surf = isHexColor(palette.surfaceLow) ? palette.surfaceLow : "#1e1f20";
       const card = isHexColor(palette.surfaceMid) ? palette.surfaceMid : "#282a2c";
+      const track = isHexColor(palette.surfaceHigh) ? palette.surfaceHigh : "#3c4043";
+      const accent = isHexColor(palette.accent) ? palette.accent : "#a8c7fa";
       host.style.setProperty("--m-surface", glassOn ? hexToRgba(surf, 0.76) : surf);
       host.style.setProperty("--m-card", glassOn ? hexToRgba(card, 0.62) : card);
       host.style.setProperty("--m-input", isHexColor(palette.bg) ? palette.bg : "#131314");
       host.style.setProperty("--m-text", palette.text || "#e3e3e3");
       host.style.setProperty("--m-muted", palette.muted || "#c4c7c5");
-      host.style.setProperty("--m-accent", palette.accent || "#a8c7fa");
-      host.style.setProperty("--m-accent-bg", hexToRgba(isHexColor(palette.accent) ? palette.accent : "#a8c7fa", 0.2));
+      host.style.setProperty("--m-accent", accent);
+      host.style.setProperty("--m-accent-bg", hexToRgba(accent, 0.2));
       host.style.setProperty("--m-accent-on", palette.text || "#e3e3e3");
       host.style.setProperty("--m-border", palette.border || "rgba(255, 255, 255, 0.12)");
       host.style.setProperty("--m-hover", "rgba(255, 255, 255, 0.08)");
-      host.style.setProperty("--m-track", "#3c4043");
+      host.style.setProperty("--m-track", track);
       host.style.setProperty("--m-close-border", "rgba(255, 255, 255, 0.72)");
       host.style.setProperty("--m-blur", blurCss);
       host.style.setProperty("--m-shadow", glassOn ? "inset 0 1px 0 rgba(255,255,255,0.1), 0 24px 64px rgba(0,0,0,0.56)" : "0 24px 64px rgba(0,0,0,0.52)");
@@ -4041,6 +4833,23 @@
   }
   window.addEventListener("gd-download-finished", onDownloadFinished);
 
+  function onSplitState(ev) {
+    const detail = ev && ev.detail ? ev.detail : {};
+    syncSplitButtonState(!!detail.open, typeof detail.ratio === "number" ? detail.ratio : splitViewRatio);
+  }
+  window.addEventListener("gd-split-state", onSplitState);
+
+  // Sync live theme/layout/extension changes automatically between left & right Split View panes
+  function onCrossPaneStorage(ev) {
+    if (!ev || ev.key !== STORAGE_KEY || !ev.newValue) return;
+    try {
+      prefs = sanitizePrefs(JSON.parse(ev.newValue));
+      applyAll();
+      if (shadowRoot) syncControlsToUI();
+    } catch (_) {}
+  }
+  window.addEventListener("storage", onCrossPaneStorage);
+
   window.__GEMINI_DESKTOP_HUD_CLEANUP__ = function () {
     document.removeEventListener("click", onDocumentClick, true);
     document.removeEventListener("click", onPotentialDownloadClick, true);
@@ -4053,12 +4862,47 @@
     window.removeEventListener("gd-telemetry-stats", onTelemetryStats);
     window.removeEventListener("gd-watermark-stats", onWatermarkStats);
     window.removeEventListener("gd-download-finished", onDownloadFinished);
+    window.removeEventListener("gd-split-state", onSplitState);
+    window.removeEventListener("storage", onCrossPaneStorage);
+    window.removeEventListener("pointermove", onSplitDragPointerMove, true);
+    window.removeEventListener("pointerup", onSplitDragPointerUp, true);
+    window.removeEventListener("pointercancel", cancelSplitDrag, true);
+    window.removeEventListener("mousedown", onSplitDragMouseDownGlobal, true);
+    window.removeEventListener("contextmenu", onSplitDragContextMenu, true);
+    window.removeEventListener("keydown", onSplitDragKeyChange, true);
+    window.removeEventListener("keyup", onSplitDragKeyChange, true);
+    window.removeEventListener("blur", onSplitDragWindowBlur);
+    window.removeEventListener("resize", onWindowResizeSyncButtons);
+    if (sidebarResizeTimer) {
+      window.clearTimeout(sidebarResizeTimer);
+      sidebarResizeTimer = 0;
+    }
+    if (splitDragRaf) {
+      window.cancelAnimationFrame(splitDragRaf);
+      splitDragRaf = 0;
+    }
+    try {
+      delete window.__GD_SPLIT_DRAG__;
+    } catch (_) {
+      window.__GD_SPLIT_DRAG__ = undefined;
+    }
+    if (document.documentElement) {
+      document.documentElement.removeAttribute("data-gd-split-dragging");
+    }
+    const oldHandle = document.getElementById(SPLIT_HANDLE_ID);
+    if (oldHandle && oldHandle.parentNode) oldHandle.parentNode.removeChild(oldHandle);
+    const oldDragOverlay = document.getElementById(SPLIT_OVERLAY_ID);
+    if (oldDragOverlay && oldDragOverlay.parentNode) {
+      oldDragOverlay.parentNode.removeChild(oldDragOverlay);
+    }
     if (overlayObserver) {
       overlayObserver.disconnect();
       overlayObserver = null;
     }
     const oldReload = document.getElementById(RELOAD_BTN_ID);
     if (oldReload && oldReload.parentNode) oldReload.parentNode.removeChild(oldReload);
+    const oldSplit = document.getElementById(SPLIT_BTN_ID);
+    if (oldSplit && oldSplit.parentNode) oldSplit.parentNode.removeChild(oldSplit);
     const oldFilesBtn = document.getElementById(SNACKBAR_FILES_BTN_ID);
     if (oldFilesBtn && oldFilesBtn.parentNode) oldFilesBtn.parentNode.removeChild(oldFilesBtn);
     const oldTelemetryMenu = document.getElementById(TELEMETRY_MENU_ID);
@@ -4085,12 +4929,30 @@
       .catch(function () {});
   }
 
+  function loadSplitViewState() {
+    if (window.__GEMINI_DESKTOP_SPLIT_PANE__ === "right" && document.documentElement) {
+      document.documentElement.setAttribute("data-gd-split-pane", "right");
+    }
+    const invoke = getTauriInvoke();
+    if (typeof invoke !== "function") return;
+    invoke("get_split_view_state")
+      .then(function (state) {
+        if (state && typeof state === "object") {
+          syncSplitButtonState(!!state.open, state.ratio);
+        } else {
+          syncSplitButtonState(!!state, 0.5);
+        }
+      })
+      .catch(function () {});
+  }
+
   function init() {
     applyAll();
     ensureSidebarReloadButton();
     startOverlayGuard();
     syncFromBackendConfig();
     loadLinuxDmabufState();
+    loadSplitViewState();
   }
 
   applyThemeAndLayout();

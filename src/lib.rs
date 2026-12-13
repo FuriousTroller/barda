@@ -4,12 +4,18 @@ mod navigation;
 use config::AppConfig;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
 use tauri::webview::{DownloadEvent, NewWindowResponse};
-use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::{
+    AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Webview, WebviewBuilder, WebviewUrl,
+    Window, WindowBuilder, WindowEvent,
+};
 use tauri_plugin_opener::OpenerExt;
 
 const GEMINI_URL: &str = "https://gemini.google.com";
+const MAIN_WEBVIEW_LABEL: &str = "main";
+const SPLIT_WEBVIEW_LABEL: &str = "split";
 
 const DEBLOAT_TELEMETRY_SCRIPT: &str = include_str!("../inject/debloat_telemetry.js");
 const WATERMARK_REMOVER_SCRIPT: &str = include_str!("../inject/watermark_remover.js");
@@ -19,12 +25,18 @@ const DEV_DEBUG_SCRIPT: &str = include_str!("../inject/dev_debug.js");
 const ANTI_LAG_SCRIPT: &str = include_str!("../inject/anti_lag.js");
 const THEME_HUD_SCRIPT: &str = include_str!("../inject/theme_hud.js");
 const ACCOUNT_FRAME_SCRIPT: &str = include_str!("../inject/account_frame.js");
+#[cfg(not(target_os = "windows"))]
+const AUTOSCROLL_SCRIPT: &str = include_str!("../inject/autoscroll.js");
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub config_path: PathBuf,
+    pub webview_data_dir: PathBuf,
+    pub user_agent: String,
     pub last_download_path: Mutex<Option<PathBuf>>,
     pub pending_downloads: Mutex<HashMap<String, PathBuf>>,
+    pub split_toggle_busy: AtomicBool,
+    pub split_ratio: Mutex<f64>,
 }
 
 impl AppState {
@@ -41,18 +53,18 @@ impl AppState {
 
 #[tauri::command]
 fn toggle_devtools(
-    window: WebviewWindow,
+    webview: Webview,
     state: tauri::State<'_, AppState>,
 ) -> Result<bool, String> {
     if !state.devtools_allowed() {
         return Ok(false);
     }
 
-    if window.is_devtools_open() {
-        window.close_devtools();
+    if webview.is_devtools_open() {
+        webview.close_devtools();
         Ok(false)
     } else {
-        window.open_devtools();
+        webview.open_devtools();
         Ok(true)
     }
 }
@@ -274,14 +286,14 @@ async fn copy_png_to_clipboard(png_base64: String, app: AppHandle) -> Result<boo
 }
 
 #[tauri::command]
-fn trim_webview_memory(window: WebviewWindow) -> Result<bool, String> {
+fn trim_webview_memory(webview: Webview) -> Result<bool, String> {
     #[cfg(target_os = "linux")]
     {
         use webkit2gtk::{
             gio, glib, WebViewExt as _, WebsiteDataManagerExtManual as _, WebsiteDataTypes,
         };
 
-        window
+        webview
             .with_webview(|wv| {
                 if let Some(dm) = wv.inner().website_data_manager() {
                     // Flush only volatile in-memory resource/image cache; preserve cookies, storage & disk cache.
@@ -302,9 +314,416 @@ fn trim_webview_memory(window: WebviewWindow) -> Result<bool, String> {
     }
     #[cfg(not(target_os = "linux"))]
     {
-        let _ = window;
+        let _ = webview;
         Ok(false)
     }
+}
+
+// Query the exact logical room of Tauri's WebviewContainer (`gtk::Fixed` on Linux Wayland, where
+// `window.inner_size()` includes CSD decorations/shadows; `window.inner_size()` elsewhere).
+fn webview_room_logical(window: &Window, reference: Option<&Webview>) -> (f64, f64) {
+    #[cfg(target_os = "linux")]
+    if let Some(wv) = reference {
+        if !gtk::is_initialized_main_thread() {
+            use gtk::prelude::{ObjectExt as _, WidgetExt as _};
+            let (tx, rx) = std::sync::mpsc::channel::<Option<(f64, f64)>>();
+            if wv
+                .with_webview(move |platform_wv| {
+                    let mut found = None;
+                    let mut cur = platform_wv.inner().parent();
+                    while let Some(w) = cur {
+                        if w.is::<gtk::Fixed>() {
+                            let a = w.allocation();
+                            if a.width() > 1 && a.height() > 1 {
+                                found = Some((a.width() as f64, a.height() as f64));
+                            }
+                            break;
+                        }
+                        cur = w.parent();
+                    }
+                    let _ = tx.send(found);
+                })
+                .is_ok()
+            {
+                if let Ok(Some(room)) = rx.recv() {
+                    return room;
+                }
+            }
+        }
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = reference;
+
+    let scale = window.scale_factor().unwrap_or(1.0);
+    window
+        .inner_size()
+        .ok()
+        .filter(|s| s.width > 0 && s.height > 0)
+        .map(|s| {
+            let l = s.to_logical::<f64>(scale);
+            (l.width, l.height)
+        })
+        .unwrap_or((1280.0, 860.0))
+}
+
+fn clamp_split_ratio(ratio: f64) -> f64 {
+    if !ratio.is_finite() {
+        return 0.5;
+    }
+    ratio.clamp(0.20, 0.80)
+}
+
+fn broadcast_split_state(window: &Window, open: bool, ratio: f64) {
+    let safe_ratio = clamp_split_ratio(ratio);
+    let js = format!(
+        "window.dispatchEvent(new CustomEvent('gd-split-state', {{ detail: {{ open: {open}, ratio: {safe_ratio:.4} }} }}));"
+    );
+    for wv in window.webviews() {
+        let _ = wv.eval(&js);
+    }
+}
+
+fn broadcast_split_drag_to(window: &Window, skip_label: Option<&str>, active: bool, ratio: f64, snapped: bool) {
+    let safe_ratio = clamp_split_ratio(ratio);
+    let js = format!(
+        "if (typeof window.__GD_SPLIT_DRAG__ === 'function') window.__GD_SPLIT_DRAG__({active}, {safe_ratio:.4}, {snapped});"
+    );
+    for wv in window.webviews() {
+        if skip_label.is_some_and(|s| s == wv.label()) {
+            continue;
+        }
+        let _ = wv.eval(&js);
+    }
+}
+
+fn build_gemini_webview(
+    app: &AppHandle,
+    label: &str,
+    data_dir: PathBuf,
+    user_agent: &str,
+    is_split_pane: bool,
+) -> WebviewBuilder<tauri::Wry> {
+    let nav_handle = app.clone();
+    let new_win_handle = app.clone();
+    let gemini_url = GEMINI_URL
+        .parse()
+        .expect("GEMINI_URL constant must be a valid URL");
+
+    let mut builder = WebviewBuilder::new(label, WebviewUrl::External(gemini_url))
+        .auto_resize()
+        .data_directory(data_dir)
+        .user_agent(user_agent);
+
+    // Must run BEFORE `THEME_HUD_SCRIPT` so the right pane knows its side during initialization.
+    if is_split_pane {
+        builder = builder.initialization_script("window.__GEMINI_DESKTOP_SPLIT_PANE__ = 'right';");
+    }
+
+    builder = builder
+        .initialization_script(DEBLOAT_TELEMETRY_SCRIPT)
+        .initialization_script(WATERMARK_REMOVER_SCRIPT)
+        .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
+        .initialization_script(ANTI_LAG_SCRIPT)
+        .initialization_script(THEME_HUD_SCRIPT)
+        .initialization_script_for_all_frames(ACCOUNT_FRAME_SCRIPT);
+
+    #[cfg(not(target_os = "windows"))]
+    {
+        builder = builder.initialization_script(AUTOSCROLL_SCRIPT);
+    }
+
+    #[cfg(debug_assertions)]
+    {
+        builder = builder.initialization_script(DEV_DEBUG_SCRIPT);
+    }
+
+    builder
+        .on_navigation(move |url| {
+            if navigation::is_allowed_internal_url(url) {
+                true
+            } else {
+                navigation::open_external(&nav_handle, url);
+                false
+            }
+        })
+        .on_new_window(move |url, _features| {
+            if navigation::is_allowed_internal_url(&url) {
+                NewWindowResponse::Allow
+            } else {
+                navigation::open_external(&new_win_handle, &url);
+                NewWindowResponse::Deny
+            }
+        })
+        .on_download(|webview, event| {
+            let app_handle = webview.app_handle();
+            let state = app_handle.state::<AppState>();
+            match event {
+                DownloadEvent::Requested { url, destination } => {
+                    let downloads_dir = resolve_downloads_dir(app_handle);
+                    let _ = std::fs::create_dir_all(&downloads_dir);
+                    let filename = sanitize_download_filename(destination);
+                    let resolved = deduplicate_download_path(&downloads_dir, &filename);
+                    *destination = resolved.clone();
+                    if let Ok(mut pending) = state.pending_downloads.lock() {
+                        pending.insert(url.as_str().to_string(), resolved);
+                    }
+                    true
+                }
+                DownloadEvent::Finished { url, path, success } => {
+                    let pending = state
+                        .pending_downloads
+                        .lock()
+                        .ok()
+                        .and_then(|mut g| g.remove(url.as_str()));
+                    if success {
+                        if let Some(saved_path) = path.or(pending) {
+                            let file_name = saved_path
+                                .file_name()
+                                .and_then(|n| n.to_str())
+                                .unwrap_or("image.png")
+                                .to_string();
+                            let dir_str = saved_path
+                                .parent()
+                                .map(|p| p.display().to_string())
+                                .unwrap_or_default();
+                            let path_str = saved_path.display().to_string();
+
+                            if let Ok(mut last) = state.last_download_path.lock() {
+                                *last = Some(saved_path);
+                            }
+
+                            let detail = serde_json::json!({
+                                "path": path_str,
+                                "fileName": file_name,
+                                "dir": dir_str,
+                            });
+                            let js = format!(
+                                "window.dispatchEvent(new CustomEvent('gd-download-finished', {{ detail: {detail} }}));"
+                            );
+                            let _ = webview.eval(&js);
+                        }
+                    }
+                    true
+                }
+                _ => true,
+            }
+        })
+}
+
+fn configure_linux_webview(webview: &Webview) {
+    #[cfg(target_os = "linux")]
+    {
+        use std::sync::atomic::{AtomicU8, Ordering};
+        use std::sync::Arc;
+        use webkit2gtk::{
+            gio, glib, CacheModel, LoadEvent, NetworkError, SettingsExt as _, WebContextExt as _,
+            WebViewExt as _,
+        };
+        let _ = webview.with_webview(|wv| {
+            let wk = wv.inner();
+            if let Some(ctx) = wk.context() {
+                ctx.set_cache_model(CacheModel::DocumentBrowser);
+            }
+            if let Some(settings) = wk.settings() {
+                settings.set_enable_page_cache(false);
+            }
+
+            let retry_count = Arc::new(AtomicU8::new(0));
+            let retry_reset = Arc::clone(&retry_count);
+            wk.connect_load_changed(move |_view, event| {
+                if event == LoadEvent::Finished {
+                    retry_reset.store(0, Ordering::Relaxed);
+                }
+            });
+            wk.connect_load_failed(move |view, load_event, failing_uri, error| {
+                let is_cancelled = error.matches(NetworkError::Cancelled)
+                    || error.matches(gio::IOErrorEnum::Cancelled)
+                    || error.message().contains("Operation was cancelled");
+                if !is_cancelled {
+                    return false;
+                }
+                let has_committed_page = view.uri().is_some_and(|u| {
+                    u.starts_with("https://") && load_event != LoadEvent::Started
+                });
+                if !has_committed_page && retry_count.fetch_add(1, Ordering::Relaxed) < 2 {
+                    let target = if failing_uri.starts_with("https://") {
+                        failing_uri.to_string()
+                    } else {
+                        GEMINI_URL.to_string()
+                    };
+                    let view_clone = view.clone();
+                    glib::timeout_add_local_once(
+                        std::time::Duration::from_millis(600),
+                        move || {
+                            if !view_clone.is_loading() {
+                                view_clone.load_uri(&target);
+                            }
+                        },
+                    );
+                }
+                true
+            });
+        });
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = webview;
+    }
+}
+
+#[tauri::command]
+fn get_split_view_state(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> serde_json::Value {
+    let open = app.get_webview(SPLIT_WEBVIEW_LABEL).is_some();
+    let ratio = state
+        .split_ratio
+        .lock()
+        .map(|r| clamp_split_ratio(*r))
+        .unwrap_or(0.5);
+    serde_json::json!({ "open": open, "ratio": ratio })
+}
+
+#[tauri::command]
+fn broadcast_split_drag(
+    webview: Webview,
+    app: AppHandle,
+    active: bool,
+    ratio: f64,
+    snapped: bool,
+) {
+    if let Some(window) = app.get_window(MAIN_WEBVIEW_LABEL) {
+        if app.get_webview(SPLIT_WEBVIEW_LABEL).is_none() && active {
+            return;
+        }
+        broadcast_split_drag_to(&window, Some(webview.label()), active, ratio, snapped);
+    }
+}
+
+#[tauri::command]
+async fn set_split_ratio(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+    ratio: f64,
+) -> Result<f64, String> {
+    let clamped = clamp_split_ratio(ratio);
+    let window = app
+        .get_window(MAIN_WEBVIEW_LABEL)
+        .ok_or_else(|| "main window not found".to_string())?;
+    let (Some(main_wv), Some(split_wv)) = (
+        app.get_webview(MAIN_WEBVIEW_LABEL),
+        app.get_webview(SPLIT_WEBVIEW_LABEL),
+    ) else {
+        broadcast_split_drag_to(&window, None, false, 0.5, false);
+        return Ok(0.5);
+    };
+
+    let (room_w, room_h) = webview_room_logical(&window, Some(&main_wv));
+    let min_pane = (room_w * 0.20).max(200.0).min((room_w * 0.45).max(1.0));
+    let left_w = (room_w * clamped)
+        .round()
+        .clamp(min_pane, (room_w - min_pane).max(min_pane));
+    let right_w = (room_w - left_w).max(1.0);
+    let actual_ratio = if room_w > 1.0 {
+        clamp_split_ratio(left_w / room_w)
+    } else {
+        clamped
+    };
+
+    if let Ok(mut guard) = state.split_ratio.lock() {
+        *guard = actual_ratio;
+    }
+
+    let _ = main_wv.set_bounds(Rect {
+        position: LogicalPosition::new(0.0, 0.0).into(),
+        size: LogicalSize::new(left_w, room_h).into(),
+    });
+    let _ = split_wv.set_bounds(Rect {
+        position: LogicalPosition::new(left_w, 0.0).into(),
+        size: LogicalSize::new(right_w, room_h).into(),
+    });
+
+    broadcast_split_drag_to(&window, None, false, actual_ratio, false);
+    broadcast_split_state(&window, true, actual_ratio);
+    Ok(actual_ratio)
+}
+
+// Must stay `async` so `Window::add_child` runs off the UI thread and never deadlocks WebView2/GTK.
+#[tauri::command]
+async fn toggle_split_view(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    if state
+        .split_toggle_busy
+        .compare_exchange(false, true, Ordering::SeqCst, Ordering::SeqCst)
+        .is_err()
+    {
+        return Ok(app.get_webview(SPLIT_WEBVIEW_LABEL).is_some());
+    }
+    struct ResetBusy<'a>(&'a AtomicBool);
+    impl Drop for ResetBusy<'_> {
+        fn drop(&mut self) {
+            self.0.store(false, Ordering::SeqCst);
+        }
+    }
+    let _busy_guard = ResetBusy(&state.split_toggle_busy);
+
+    let window = app
+        .get_window(MAIN_WEBVIEW_LABEL)
+        .ok_or_else(|| "main window not found".to_string())?;
+    let main_wv = app.get_webview(MAIN_WEBVIEW_LABEL);
+    let (room_w, room_h) = webview_room_logical(&window, main_wv.as_ref());
+
+    if let Some(split) = app.get_webview(SPLIT_WEBVIEW_LABEL) {
+        broadcast_split_drag_to(&window, None, false, 0.5, false);
+        split
+            .close()
+            .map_err(|err| format!("failed to close split webview: {err}"))?;
+        if let Ok(mut guard) = state.split_ratio.lock() {
+            *guard = 0.5;
+        }
+        if let Some(main_wv) = main_wv {
+            let _ = main_wv.set_bounds(Rect {
+                position: LogicalPosition::new(0.0, 0.0).into(),
+                size: LogicalSize::new(room_w, room_h).into(),
+            });
+        }
+        broadcast_split_state(&window, false, 0.5);
+        return Ok(false);
+    }
+
+    let left_w = (room_w / 2.0).floor().max(1.0);
+    let right_w = (room_w - left_w).max(1.0);
+    if let Ok(mut guard) = state.split_ratio.lock() {
+        *guard = 0.5;
+    }
+
+    if let Some(main_wv) = main_wv {
+        let _ = main_wv.set_bounds(Rect {
+            position: LogicalPosition::new(0.0, 0.0).into(),
+            size: LogicalSize::new(left_w, room_h).into(),
+        });
+    }
+
+    let split_builder = build_gemini_webview(
+        &app,
+        SPLIT_WEBVIEW_LABEL,
+        state.webview_data_dir.clone(),
+        &state.user_agent,
+        true,
+    );
+    let split = window
+        .add_child(
+            split_builder,
+            LogicalPosition::new(left_w, 0.0),
+            LogicalSize::new(right_w, room_h),
+        )
+        .map_err(|err| format!("failed to create split webview: {err}"))?;
+    configure_linux_webview(&split);
+    broadcast_split_state(&window, true, 0.5);
+    Ok(true)
 }
 
 #[cfg(debug_assertions)]
@@ -324,7 +743,7 @@ fn save_dom_layout_dump(dump: serde_json::Value) -> Result<String, String> {
 
 #[cfg(debug_assertions)]
 #[tauri::command]
-fn hot_reload_dev_scripts(window: WebviewWindow) -> Result<(), String> {
+fn hot_reload_dev_scripts(webview: Webview) -> Result<(), String> {
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("inject");
     let reset_js = r#"
       if (typeof window.__GEMINI_DESKTOP_HUD_CLEANUP__ === 'function') {
@@ -344,15 +763,22 @@ fn hot_reload_dev_scripts(window: WebviewWindow) -> Result<(), String> {
         if (el && el.parentNode) el.parentNode.removeChild(el);
       });
     "#;
-    window.eval(reset_js).map_err(|e| e.to_string())?;
 
+    let mut scripts = Vec::with_capacity(3);
     for file in ["watermark_remover.js", "anti_lag.js", "theme_hud.js"] {
         let script = std::fs::read_to_string(root.join(file))
             .map_err(|err| format!("failed to read inject/{file}: {err}"))?;
-        window.eval(&script).map_err(|e| e.to_string())?;
+        scripts.push(script);
+    }
+
+    for target in webview.window().webviews() {
+        target.eval(reset_js).map_err(|e| e.to_string())?;
+        for script in &scripts {
+            target.eval(script).map_err(|e| e.to_string())?;
+        }
     }
     eprintln!(
-        "[gemini-desktop] Hot-reloaded watermark_remover.js, anti_lag.js & theme_hud.js from disk"
+        "[gemini-desktop] Hot-reloaded watermark_remover.js, anti_lag.js & theme_hud.js across all panes"
     );
     Ok(())
 }
@@ -371,6 +797,10 @@ pub fn run() {
         reveal_last_download,
         copy_png_to_clipboard,
         trim_webview_memory,
+        toggle_split_view,
+        get_split_view_state,
+        set_split_ratio,
+        broadcast_split_drag,
         save_dom_layout_dump,
         hot_reload_dev_scripts
     ]);
@@ -384,7 +814,11 @@ pub fn run() {
         set_linux_dmabuf_disabled,
         reveal_last_download,
         copy_png_to_clipboard,
-        trim_webview_memory
+        trim_webview_memory,
+        toggle_split_view,
+        get_split_view_state,
+        set_split_ratio,
+        broadcast_split_drag
     ]);
 
     builder
@@ -420,162 +854,35 @@ pub fn run() {
             app.manage(AppState {
                 config: Mutex::new(app_config),
                 config_path,
+                webview_data_dir: webview_data_dir.clone(),
+                user_agent: user_agent.clone(),
                 last_download_path: Mutex::new(None),
                 pending_downloads: Mutex::new(HashMap::new()),
+                split_toggle_busy: AtomicBool::new(false),
+                split_ratio: Mutex::new(0.5),
             });
 
-            let nav_handle = app.handle().clone();
-            let new_win_handle = app.handle().clone();
-
-            let gemini_url = GEMINI_URL
-                .parse()
-                .expect("GEMINI_URL constant must be a valid URL");
-
-            let window_builder =
-                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(gemini_url))
-                    .title("Gemini")
-                    .inner_size(initial_width, initial_height)
-                    .min_inner_size(480.0, 360.0)
-                    .maximized(initial_maximized)
-                    .data_directory(webview_data_dir)
-                    .user_agent(&user_agent)
-                    .initialization_script(DEBLOAT_TELEMETRY_SCRIPT)
-                    .initialization_script(WATERMARK_REMOVER_SCRIPT)
-                    .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
-                    .initialization_script(ANTI_LAG_SCRIPT)
-                    .initialization_script(THEME_HUD_SCRIPT)
-                    .initialization_script_for_all_frames(ACCOUNT_FRAME_SCRIPT);
-
-            #[cfg(debug_assertions)]
-            let window_builder = window_builder.initialization_script(DEV_DEBUG_SCRIPT);
-
-            let window = window_builder
-                .on_navigation(move |url| {
-                    if navigation::is_allowed_internal_url(url) {
-                        true
-                    } else {
-                        navigation::open_external(&nav_handle, url);
-                        false
-                    }
-                })
-                .on_new_window(move |url, _features| {
-                    if navigation::is_allowed_internal_url(&url) {
-                        NewWindowResponse::Allow
-                    } else {
-                        navigation::open_external(&new_win_handle, &url);
-                        NewWindowResponse::Deny
-                    }
-                })
-                .on_download(|webview, event| {
-                    let app_handle = webview.app_handle();
-                    let state = app_handle.state::<AppState>();
-                    match event {
-                        DownloadEvent::Requested { url, destination } => {
-                            let downloads_dir = resolve_downloads_dir(app_handle);
-                            let _ = std::fs::create_dir_all(&downloads_dir);
-                            let filename = sanitize_download_filename(destination);
-                            let resolved = deduplicate_download_path(&downloads_dir, &filename);
-                            *destination = resolved.clone();
-                            if let Ok(mut pending) = state.pending_downloads.lock() {
-                                pending.insert(url.as_str().to_string(), resolved);
-                            }
-                            true
-                        }
-                        DownloadEvent::Finished { url, path, success } => {
-                            let pending = state
-                                .pending_downloads
-                                .lock()
-                                .ok()
-                                .and_then(|mut g| g.remove(url.as_str()));
-                            if success {
-                                if let Some(saved_path) = path.or(pending) {
-                                    let file_name = saved_path
-                                        .file_name()
-                                        .and_then(|n| n.to_str())
-                                        .unwrap_or("image.png")
-                                        .to_string();
-                                    let dir_str = saved_path
-                                        .parent()
-                                        .map(|p| p.display().to_string())
-                                        .unwrap_or_default();
-                                    let path_str = saved_path.display().to_string();
-
-                                    if let Ok(mut last) = state.last_download_path.lock() {
-                                        *last = Some(saved_path);
-                                    }
-
-                                    let detail = serde_json::json!({
-                                        "path": path_str,
-                                        "fileName": file_name,
-                                        "dir": dir_str,
-                                    });
-                                    let js = format!(
-                                        "window.dispatchEvent(new CustomEvent('gd-download-finished', {{ detail: {detail} }}));"
-                                    );
-                                    let _ = webview.eval(&js);
-                                }
-                            }
-                            true
-                        }
-                        _ => true,
-                    }
-                })
+            let window = WindowBuilder::new(app, MAIN_WEBVIEW_LABEL)
+                .title("Gemini")
+                .inner_size(initial_width, initial_height)
+                .min_inner_size(480.0, 360.0)
+                .maximized(initial_maximized)
                 .build()?;
 
-            #[cfg(target_os = "linux")]
-            {
-                use std::sync::atomic::{AtomicU8, Ordering};
-                use std::sync::Arc;
-                use webkit2gtk::{
-                    gio, glib, CacheModel, LoadEvent, NetworkError, SettingsExt as _,
-                    WebContextExt as _, WebViewExt as _,
-                };
-                let _ = window.with_webview(|wv| {
-                    let wk = wv.inner();
-                    if let Some(ctx) = wk.context() {
-                        ctx.set_cache_model(CacheModel::DocumentBrowser);
-                    }
-                    if let Some(settings) = wk.settings() {
-                        settings.set_enable_page_cache(false);
-                    }
-
-                    let retry_count = Arc::new(AtomicU8::new(0));
-                    let retry_reset = Arc::clone(&retry_count);
-                    wk.connect_load_changed(move |_view, event| {
-                        if event == LoadEvent::Finished {
-                            retry_reset.store(0, Ordering::Relaxed);
-                        }
-                    });
-                    wk.connect_load_failed(move |view, load_event, failing_uri, error| {
-                        let is_cancelled = error.matches(NetworkError::Cancelled)
-                            || error.matches(gio::IOErrorEnum::Cancelled)
-                            || error.message().contains("Operation was cancelled");
-                        if !is_cancelled {
-                            return false;
-                        }
-                        let has_committed_page = view.uri().is_some_and(|u| {
-                            u.starts_with("https://") && load_event != LoadEvent::Started
-                        });
-                        if !has_committed_page && retry_count.fetch_add(1, Ordering::Relaxed) < 2 {
-                            let target = if failing_uri.starts_with("https://") {
-                                failing_uri.to_string()
-                            } else {
-                                GEMINI_URL.to_string()
-                            };
-                            let view_clone = view.clone();
-                            glib::timeout_add_local_once(
-                                std::time::Duration::from_millis(600),
-                                move || {
-                                    if !view_clone.is_loading() {
-                                        view_clone.load_uri(&target);
-                                    }
-                                },
-                            );
-                        }
-                        true
-                    });
-                });
-            }
+            let (start_w, start_h) = webview_room_logical(&window, None);
+            let main_builder = build_gemini_webview(
+                app.handle(),
+                MAIN_WEBVIEW_LABEL,
+                webview_data_dir,
+                &user_agent,
+                false,
+            );
+            let main_webview = window.add_child(
+                main_builder,
+                LogicalPosition::new(0.0, 0.0),
+                LogicalSize::new(start_w, start_h),
+            )?;
+            configure_linux_webview(&main_webview);
 
             let tracked_window = window.clone();
             let event_app_handle = app.handle().clone();
@@ -632,8 +939,19 @@ pub fn run() {
 
 #[cfg(test)]
 mod tests {
-    use super::{deduplicate_download_path, sanitize_download_filename};
+    use super::{clamp_split_ratio, deduplicate_download_path, sanitize_download_filename};
     use std::path::Path;
+
+    #[test]
+    fn split_ratio_clamps_bounds_and_non_finite() {
+        assert_eq!(clamp_split_ratio(0.5), 0.5);
+        assert_eq!(clamp_split_ratio(0.25), 0.25);
+        assert_eq!(clamp_split_ratio(0.75), 0.75);
+        assert_eq!(clamp_split_ratio(0.05), 0.20);
+        assert_eq!(clamp_split_ratio(0.95), 0.80);
+        assert_eq!(clamp_split_ratio(f64::NAN), 0.5);
+        assert_eq!(clamp_split_ratio(f64::INFINITY), 0.5);
+    }
 
     #[test]
     fn download_filename_sanitizes_and_adds_extension() {

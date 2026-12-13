@@ -10,28 +10,56 @@ permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: ubuntu-latest
-            target_name: linux-x86_64
-            bin_name: gemini-desktop
-          - os: windows-latest
-            target_name: windows-x86_64
-            bin_name: gemini-desktop.exe
-
-    runs-on: ${{ matrix.os }}
-
+  build-linux:
+    runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Linux WebKitGTK dependencies
-        if: runner.os == 'Linux'
+      - name: Install Linux WebKitGTK & AppImage dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libappindicator3-dev librsvg2-dev patchelf libfuse2
+
+      - name: Setup Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binary & AppImage
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+          NO_STRIP: "true"
+        run: cargo tauri build --bundles appimage
+
+      - name: Package Linux tar.gz & AppImage
+        run: |
+          mkdir -p release-stage out-artifacts
+          cp target/release/gemini-desktop release-stage/
+          cp icons/icon.png release-stage/gemini-desktop.png
+          cp install-linux.sh README.md LICENSE THIRD_PARTY_LICENSES.md release-stage/
+          chmod +x release-stage/install-linux.sh
+          tar -czf out-artifacts/gemini-debloated-linux-x86_64.tar.gz -C release-stage .
+          APPIMG=$(ls target/release/bundle/appimage/*.AppImage | head -n 1)
+          cp "$APPIMG" out-artifacts/gemini-debloated-linux-x86_64.AppImage
+          chmod +x out-artifacts/gemini-debloated-linux-x86_64.AppImage
+
+      - name: Upload Linux artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-debloated-linux-x86_64
+          path: out-artifacts/*
+
+  build-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
 
       - name: Setup Rust toolchain
         uses: dtolnay/rust-toolchain@stable
@@ -45,36 +73,57 @@ jobs:
       - name: Build optimized release binary
         run: cargo build --release
 
-      - name: Package Linux archive
-        if: runner.os == 'Linux'
-        run: |
-          mkdir -p release-stage
-          cp target/release/gemini-desktop release-stage/
-          cp icons/icon.png release-stage/gemini-desktop.png
-          cp install-linux.sh README.md LICENSE THIRD_PARTY_LICENSES.md release-stage/
-          chmod +x release-stage/install-linux.sh
-          tar -czf gemini-debloated-${{ matrix.target_name }}.tar.gz -C release-stage .
-
       - name: Package Windows archive
-        if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          New-Item -ItemType Directory -Force release-stage | Out-Null
+          New-Item -ItemType Directory -Force release-stage, out-artifacts | Out-Null
           Copy-Item target/release/gemini-desktop.exe release-stage/
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md release-stage/
-          Compress-Archive -Path release-stage/* -DestinationPath gemini-debloated-${{ matrix.target_name }}.zip
+          Compress-Archive -Path release-stage/* -DestinationPath out-artifacts/gemini-debloated-windows-x86_64.zip
 
-      - name: Upload release artifact
+      - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-debloated-${{ matrix.target_name }}
-          path: |
-            gemini-debloated-*.tar.gz
-            gemini-debloated-*.zip
+          name: gemini-debloated-windows-x86_64
+          path: out-artifacts/*
+
+  build-macos:
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain (Apple Silicon + Intel)
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - name: Cache Cargo
+        uses: Swatinem/rust-cache@v2
+
+      - name: Install Tauri CLI
+        uses: taiki-e/install-action@cargo-tauri
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build Universal macOS DMG
+        run: cargo tauri build --target universal-apple-darwin --bundles dmg
+
+      - name: Package macOS DMG
+        run: |
+          mkdir -p out-artifacts
+          DMG=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
+          cp "$DMG" out-artifacts/gemini-debloated-macos-universal.dmg
+
+      - name: Upload macOS artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: gemini-debloated-macos-universal
+          path: out-artifacts/*
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
+    needs: [build-linux, build-windows, build-macos]
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
