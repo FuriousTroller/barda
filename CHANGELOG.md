@@ -2,7 +2,7 @@
 
 All notable changes to **Gemini Debloated** are documented in this file.
 
-## [0.3.1] - 2026-12-13
+## [0.3.2] - 2026-12-13
 
 ### Native Split View (2 Chats Side-by-Side)
 - **Dual-WebView Split Screen (`Ctrl + \`)**: Open two independent Gemini chats side-by-side in one native window via Tauri v2 child WebViews (`Window::add_child`) or the new **Split View** button next to Reload & Search in the sidebar.

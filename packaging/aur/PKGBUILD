@@ -1,6 +1,6 @@
 # Maintainer: Ludere <39379318+FuriousTroller@users.noreply.github.com>
 pkgname=gemini-debloated-bin
-pkgver=0.3.1
+pkgver=0.3.2
 pkgrel=1
 pkgdesc="Lightweight, debloated desktop wrapper for Google Gemini (Rust + Tauri v2)"
 arch=('x86_64')
