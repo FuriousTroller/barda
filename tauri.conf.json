@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Barda",
   "version": "0.4.1",
-  "identifier": "com.dasnegros.gemini-desktop",
+  "identifier": "com.barda.desktop",
   "build": {
     "frontendDist": "./dist"
   },

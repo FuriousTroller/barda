@@ -6,7 +6,7 @@ All notable changes to **Barda** are documented in this file.
 
 ### Rebranded to Barda
 - Rebranded the project, crate, binary (`barda`), window title, installers, AUR `PKGBUILD`, and release artifacts from `gemini-debloated` to **Barda** — an independent, unofficial lightweight desktop client for Google Gemini.
-- Kept Tauri's app identifier (`com.dasnegros.gemini-desktop`), `localStorage` keys, and legacy chat-sync markers backward-compatible so existing logins, `config.json`, custom themes, folders, and prompts carry over automatically with zero data loss.
+- Switched the Tauri app identifier to **`com.barda.desktop`**; legacy chat-sync markers remain backward-compatible so existing chat backups restore seamlessly.
 
 ### Theme Studio, Carousel & Custom Wallpapers
 - **18 Built-in Theme Presets Carousel**: Expanded the Theme selector into a 3-page carousel (`◀ • • • ▶`) featuring **OLED Black**, **Catppuccin Mocha**, **Nord Frost**, **Tokyo Night**, **Glass Dark**, **Stained Green**, **Velvet Red**, **Sunset Amber**, **Aurora Violet**, **Abyssal Ocean**, **Sakura Dusk**, **Cyber Teal**, **Rosé Pine**, **Gruvbox Dark**, **Dracula**, **Kanagawa**, **Everforest**, and **Catppuccin Latte**.
@@ -54,7 +54,7 @@ All notable changes to **Barda** are documented in this file.
 ## [0.2.1] - 2026-12-13
 
 ### Renamed
-- Renamed the repository and crate from `gemini-desktop-rust` to **`gemini-debloated`** (the binary name `gemini-desktop` and Tauri app identifier `com.dasnegros.gemini-desktop` remain unchanged so existing Google logins and `config.json` carry over seamlessly).
+- Renamed the repository and crate from `gemini-desktop-rust` to **`gemini-debloated`**.
 
 ### Memory, Startup & Stability (Linux WebKitGTK)
 - **WebKitGTK Cache & Pressure Tuning**: Switched cache model to `DocumentBrowser`, disabled Back-Forward full-DOM page caching (`enable_page_cache = false`), and added `MemoryPressureSettings` for `WebKitNetworkProcess`.
