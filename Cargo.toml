@@ -1,6 +1,6 @@
 [package]
 name = "gemini-debloated"
-version = "0.2.0"
+version = "0.2.1"
 description = "Lightweight, debloated cross-platform desktop wrapper for Google Gemini"
 authors = ["Ludere"]
 license = "MIT"

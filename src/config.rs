@@ -175,15 +175,13 @@ pub fn apply_linux_env(config: &AppConfig) {
     }
 
     // Curb glibc heap fragmentation & return large freed image/Mesa buffers (>=128 KiB) to the OS,
-    // tighten JavaScriptCore GC/JIT memory ceiling for SPA route switches, and cap Skia GPU worker
-    // threads to avoid multiplying GL contexts/atlases on integrated GPUs.
+    // cap JSC perceived RAM gently (1.5 GiB, keeping FTL JIT enabled for fast cold startup), and
+    // limit Skia GPU painting threads on integrated GPUs.
     for (key, value) in [
         ("MALLOC_ARENA_MAX", "2"),
         ("MALLOC_MMAP_THRESHOLD_", "131072"),
         ("MALLOC_TRIM_THRESHOLD_", "131072"),
-        ("JSC_forceRAMSize", "1073741824"),
-        ("JSC_criticalGCMemoryThreshold", "0.6"),
-        ("JSC_useFTLJIT", "false"),
+        ("JSC_forceRAMSize", "1610612736"),
         ("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1"),
     ] {
         if std::env::var_os(key).is_none() {
@@ -254,13 +252,13 @@ mod tests {
         let mut cfg = AppConfig::default();
         cfg.linux
             .env_overrides
-            .insert("JSC_useFTLJIT".to_string(), "true".to_string());
-        std::env::remove_var("JSC_useFTLJIT");
+            .insert("JSC_forceRAMSize".to_string(), "2147483648".to_string());
+        std::env::remove_var("JSC_forceRAMSize");
         std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
 
         super::apply_linux_env(&cfg);
 
-        assert_eq!(std::env::var("JSC_useFTLJIT").as_deref(), Ok("true"));
+        assert_eq!(std::env::var("JSC_forceRAMSize").as_deref(), Ok("2147483648"));
         assert_eq!(
             std::env::var("MALLOC_TRIM_THRESHOLD_").as_deref(),
             Ok("131072")

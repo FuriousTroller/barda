@@ -18,6 +18,7 @@ const DEVTOOLS_SHORTCUT_SCRIPT: &str = include_str!("../inject/devtools_shortcut
 const DEV_DEBUG_SCRIPT: &str = include_str!("../inject/dev_debug.js");
 const ANTI_LAG_SCRIPT: &str = include_str!("../inject/anti_lag.js");
 const THEME_HUD_SCRIPT: &str = include_str!("../inject/theme_hud.js");
+const ACCOUNT_FRAME_SCRIPT: &str = include_str!("../inject/account_frame.js");
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
@@ -442,7 +443,8 @@ pub fn run() {
                     .initialization_script(WATERMARK_REMOVER_SCRIPT)
                     .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
                     .initialization_script(ANTI_LAG_SCRIPT)
-                    .initialization_script(THEME_HUD_SCRIPT);
+                    .initialization_script(THEME_HUD_SCRIPT)
+                    .initialization_script_for_all_frames(ACCOUNT_FRAME_SCRIPT);
 
             #[cfg(debug_assertions)]
             let window_builder = window_builder.initialization_script(DEV_DEBUG_SCRIPT);
@@ -522,7 +524,12 @@ pub fn run() {
 
             #[cfg(target_os = "linux")]
             {
-                use webkit2gtk::{CacheModel, SettingsExt as _, WebContextExt as _, WebViewExt as _};
+                use std::sync::atomic::{AtomicU8, Ordering};
+                use std::sync::Arc;
+                use webkit2gtk::{
+                    gio, glib, CacheModel, LoadEvent, NetworkError, SettingsExt as _,
+                    WebContextExt as _, WebViewExt as _,
+                };
                 let _ = window.with_webview(|wv| {
                     let wk = wv.inner();
                     if let Some(ctx) = wk.context() {
@@ -531,6 +538,42 @@ pub fn run() {
                     if let Some(settings) = wk.settings() {
                         settings.set_enable_page_cache(false);
                     }
+
+                    let retry_count = Arc::new(AtomicU8::new(0));
+                    let retry_reset = Arc::clone(&retry_count);
+                    wk.connect_load_changed(move |_view, event| {
+                        if event == LoadEvent::Finished {
+                            retry_reset.store(0, Ordering::Relaxed);
+                        }
+                    });
+                    wk.connect_load_failed(move |view, load_event, failing_uri, error| {
+                        let is_cancelled = error.matches(NetworkError::Cancelled)
+                            || error.matches(gio::IOErrorEnum::Cancelled)
+                            || error.message().contains("Operation was cancelled");
+                        if !is_cancelled {
+                            return false;
+                        }
+                        let has_committed_page = view.uri().is_some_and(|u| {
+                            u.starts_with("https://") && load_event != LoadEvent::Started
+                        });
+                        if !has_committed_page && retry_count.fetch_add(1, Ordering::Relaxed) < 2 {
+                            let target = if failing_uri.starts_with("https://") {
+                                failing_uri.to_string()
+                            } else {
+                                GEMINI_URL.to_string()
+                            };
+                            let view_clone = view.clone();
+                            glib::timeout_add_local_once(
+                                std::time::Duration::from_millis(600),
+                                move || {
+                                    if !view_clone.is_loading() {
+                                        view_clone.load_uri(&target);
+                                    }
+                                },
+                            );
+                        }
+                        true
+                    });
                 });
             }
 

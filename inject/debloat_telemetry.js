@@ -341,7 +341,10 @@
       css += `
         .settings-upgrade-menu-item,
         a[href*="one.google.com/explore-plan"],
+        a[href*="one.google.com/ai"],
         a[href*="gemini.google.com/advanced"],
+        a[href*="gemini.google.com/subscriptions"],
+        a[href*="gemini.google.com/upgrade"],
         .upgrade-button,
         .upsell-banner,
         bard-upsell-banner,

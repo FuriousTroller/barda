@@ -40,14 +40,34 @@
 
   // Captures ONLY tag names, classes, layout geometry, and computed box/background CSS.
   // Never captures message text, emails, or user content.
+  function describePseudo(el, pseudo) {
+    try {
+      const cs = getComputedStyle(el, pseudo);
+      if (!cs || cs.content === "none") return null;
+      if (cs.backgroundColor === "rgba(0, 0, 0, 0)" && cs.backgroundImage === "none" && cs.boxShadow === "none") {
+        return null;
+      }
+      return {
+        bg: cs.backgroundColor,
+        bgImg: cs.backgroundImage !== "none" ? cs.backgroundImage.slice(0, 120) : "none",
+        shadow: cs.boxShadow !== "none" ? cs.boxShadow.slice(0, 100) : "none",
+      };
+    } catch (_) {
+      return null;
+    }
+  }
+
   function describeEl(el) {
     if (!el || el.nodeType !== 1) return null;
     const cs = getComputedStyle(el);
     const r = el.getBoundingClientRect();
-    return {
+    const before = describePseudo(el, "::before");
+    const after = describePseudo(el, "::after");
+    const out = {
       tag: el.tagName.toLowerCase(),
       id: el.id || "",
       cls: typeof el.className === "string" ? el.className.slice(0, 180) : "",
+      role: el.getAttribute("role") || "",
       rect: {
         left: Math.round(r.left),
         right: Math.round(r.right),
@@ -67,9 +87,13 @@
       overflowY: cs.overflowY,
       bg: cs.backgroundColor,
       bgImg: cs.backgroundImage !== "none" ? cs.backgroundImage.slice(0, 120) : "none",
+      shadow: cs.boxShadow !== "none" ? cs.boxShadow.slice(0, 100) : "none",
       radius: cs.borderRadius,
       pos: cs.position,
     };
+    if (before) out.before = before;
+    if (after) out.after = after;
+    return out;
   }
 
   function ancestorChain(startEl, limit) {
@@ -92,6 +116,15 @@
       "rich-textarea, .ql-editor, textarea, [contenteditable='true']"
     );
     const actions = document.querySelector("model-response message-actions, .actions-container-v2");
+    const shareBtn =
+      document.querySelector(
+        'top-bar-actions button:has(mat-icon[fonticon="share"]), top-bar-actions button[aria-label*="share" i], share-button button, button.share-button'
+      ) ||
+      Array.from(document.querySelectorAll("button")).find(function (b) {
+        const r = b.getBoundingClientRect();
+        return r.top < 120 && r.left > window.innerWidth * 0.5 && /share|chia sẻ/i.test(b.textContent || b.getAttribute("aria-label") || "");
+      }) ||
+      null;
     const inputRoot =
       (editor && editor.closest("input-container, bard-input-area, .bottom-container, .input-area-container")) ||
       document.querySelector(".bottom-container, input-container, bard-input-area");
@@ -108,19 +141,36 @@
     }
 
     const overlayNodes = [];
-    const overlayRoot = document.querySelector(".cdk-overlay-container");
-    if (overlayRoot) {
-      const nodes = overlayRoot.querySelectorAll("*");
-      for (let i = 0; i < nodes.length && overlayNodes.length < 40; i++) {
+    const overlayRoots = document.querySelectorAll('.cdk-overlay-container, [role="dialog"], dialog[open]');
+    for (let rIdx = 0; rIdx < overlayRoots.length; rIdx++) {
+      const nodes = overlayRoots[rIdx].querySelectorAll("*");
+      for (let i = 0; i < nodes.length && overlayNodes.length < 60; i++) {
         const d = describeEl(nodes[i]);
-        if (d && d.rect.width > 40 && d.rect.height > 20 && (d.bg !== "rgba(0, 0, 0, 0)" || d.radius !== "0px")) {
+        if (d && d.rect.width > 40 && d.rect.height > 20 && (d.bg !== "rgba(0, 0, 0, 0)" || d.radius !== "0px" || d.tag === "iframe")) {
+          if (nodes[i].tagName === "IFRAME") {
+            try {
+              const u = new URL(nodes[i].src || "", location.origin);
+              d.iframeOriginPath = u.origin + u.pathname;
+            } catch (_) {}
+          }
           overlayNodes.push(d);
         }
       }
     }
 
+    const iframes = Array.from(document.querySelectorAll("iframe")).map(function (f) {
+      const d = describeEl(f);
+      try {
+        const u = new URL(f.src || "", location.origin);
+        d.iframeOriginPath = u.origin + u.pathname;
+      } catch (_) {}
+      return d;
+    });
+
     return {
       viewport: { width: window.innerWidth, height: window.innerHeight },
+      shareButtonChain: shareBtn ? ancestorChain(shareBtn, 14) : [],
+      iframes: iframes,
       markdownChain: md ? ancestorChain(md, 24) : [],
       actionsChain: actions ? ancestorChain(actions, 14) : [],
       userQueryChain: uq ? ancestorChain(uq, 18) : [],

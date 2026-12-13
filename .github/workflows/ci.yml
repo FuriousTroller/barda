@@ -40,6 +40,7 @@ jobs:
           node --check inject/dev_debug.js
           node --check inject/anti_lag.js
           node --check inject/theme_hud.js
+          node --check inject/account_frame.js
 
       - name: Run Clippy
         run: cargo clippy --all-targets -- -D warnings

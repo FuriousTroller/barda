@@ -2,30 +2,29 @@
 
 All notable changes to **Gemini Debloated** are documented in this file.
 
-## [0.2.0] - 2026-12-13
+## [0.2.1] - 2026-12-13
 
 ### Renamed
-- Renamed the repository and crate from `gemini-desktop-rust` to **`gemini-debloated`** (the binary name `gemini-desktop` and Tauri app identifier `com.dasnegros.gemini-desktop` remain unchanged so existing logins and `config.json` carry over seamlessly).
+- Renamed the repository and crate from `gemini-desktop-rust` to **`gemini-debloated`** (the binary name `gemini-desktop` and Tauri app identifier `com.dasnegros.gemini-desktop` remain unchanged so existing Google logins and `config.json` carry over seamlessly).
 
-### Memory & Performance (Linux WebKitGTK)
+### Memory, Startup & Stability (Linux WebKitGTK)
 - **WebKitGTK Cache & Pressure Tuning**: Switched cache model to `DocumentBrowser`, disabled Back-Forward full-DOM page caching (`enable_page_cache = false`), and added `MemoryPressureSettings` for `WebKitNetworkProcess`.
-- **Automatic Memory Trim on Chat Switch & Minimize**: Added a `trim_webview_memory` IPC command triggered automatically (debounced) when switching conversations or hiding the window — flushes volatile `WebsiteDataTypes::MEMORY_CACHE` and runs `malloc_trim(0)` without touching cookies, login sessions, or disk cache.
-- **Allocator, JSC & Skia Tuning**: Applied `mallopt` (`M_ARENA_MAX=2`, `128 KiB` mmap/trim thresholds) directly in `main()` for the host process alongside child env defaults (`MALLOC_*`, `JSC_forceRAMSize=1 GiB`, `JSC_criticalGCMemoryThreshold=0.6`, `JSC_useFTLJIT=false`, `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`), cutting active memory and GPU footprint significantly on multi-chat sessions.
-- **Auto NVIDIA DMA-BUF Safety**: Automatically sets `WEBKIT_DISABLE_DMABUF_RENDERER=1` on Linux systems with `/proc/driver/nvidia/version` present (still overridable via shell env or `config.json`).
-- **Leaner Runtime Observers & HUD**: Filtered chat-streaming mutations out of the overlay observer, removed duplicate nested `backdrop-filter` blur passes, lazy-mounted Settings Shadow DOM modals, and dispatched preference updates only to the affected subsystem during slider drags.
+- **Automatic Memory Trim on Chat Switch & Minimize**: Added a `trim_webview_memory` IPC command triggered automatically (debounced) when switching conversations or hiding the window — flushes volatile `WebsiteDataTypes::MEMORY_CACHE` and calls `malloc_trim(0)` without touching cookies, login sessions, or disk cache.
+- **Allocator, JSC & Skia Tuning**: Applied `mallopt` (`M_ARENA_MAX=2`, `128 KiB` mmap/trim thresholds) in `main()` for the host process alongside child env defaults (`MALLOC_*`, `JSC_forceRAMSize=1.5 GiB`, `WEBKIT_SKIA_GPU_PAINTING_THREADS=1`), cutting active memory & GPU usage while keeping fast cold startup with FTL JIT enabled.
+- **Auto NVIDIA DMA-BUF Safety**: Automatically enables `WEBKIT_DISABLE_DMABUF_RENDERER=1` on Linux systems with `/proc/driver/nvidia/version` present (overridable via shell env or `config.json`).
+- **No More `"Operation was cancelled"` White Screen**: Added a Linux WebKitGTK `load-failed` handler that suppresses transient `Cancelled` error pages and auto-retries cleanly if the initial Gemini page load is aborted.
 
-### Downloads & Watermark Remover
-- **Native Download Handler + Inline Reveal**: Saved downloaded images cleanly into your system `Downloads` folder with filename sanitization, auto-deduplication, and URL-keyed concurrent download tracking; injected an inline **Open in Files** folder button directly inside Gemini's `"Image downloaded"` toast right next to `X`.
-- **Adaptive Alpha-Gain Fitting**: Added binary-search alpha-gain estimation (`fitOptimalAlphaGain`) so newer Gemini image outputs clean cleanly without dark residual sparkle artifacts.
-- **Linux Clipboard Copy Fix**: Fixed **Copy image** watermark removal on WebKitGTK using synchronous Promise-valued `ClipboardItem` plus an async native GTK3 clipboard IPC fallback (`copy_png_to_clipboard`).
-- **Zero Preview Leak**: Automatically revokes detached preview `blob:` URLs and binds scroll/wheel preview listeners only while inline preview cleaning is explicitly enabled.
+### UI, Theme & Glassmorphism Polish
+- **Themed & Glassy Account Switcher Popup**: Added `inject/account_frame.js` via `initialization_script_for_all_frames` + parent-layer `backdrop-filter` glass compositing, symmetric card spacing, clean rounded borders, and live sync of its **"Upgrade to Google AI Ultra"** button with **Telemetry → Hide Upgrade to Ultra**.
+- **Themed & Glassy Floating Controls**: Styled the floating **Scroll to bottom (`↓`)** button and top-right **Share** pill button to match active themes and frosted Glassmorphism, fixing clipped dark shadow artifacts on `top-bar-actions`.
+- **Instant Settings Menu (`Extensions` & `Telemetry`)**: Fixed the ~0.5s pop-in delay by detecting newly mounted CDK overlay containers and injecting custom menu items synchronously before first paint.
+- **High-Contrast Image Viewer & Faster HUD**: Fixed dark-on-dark menu/snackbar contrast in Gemini's Image Viewer, removed nested duplicate blur passes, filtered chat-streaming mutations out of the overlay observer, lazy-mounted Settings Shadow DOM modals, and dispatched preference updates only to the affected subsystem.
 
-### UI Polish & Build Hygiene
-- **High-Contrast Image Viewer Menus & Snackbars**: Fixed unreadable dark-on-dark menu items/icons in Gemini's Image Viewer under custom themes and Glassy mode.
-- **Themed Scroll-to-Bottom Button (`↓`)**: Styled Gemini's floating scroll-to-bottom button to match active themes and frosted Glassmorphism.
-- **`Ctrl + R` Reload Shortcut**: Added `Ctrl + R` / `Ctrl + Shift + R` to reload the Gemini WebView cleanly.
-- **Debug-Only Dev Hooks**: Split `F8` (DOM dump) and `F9` (JS hot-reload) into `inject/dev_debug.js` gated behind `#[cfg(debug_assertions)]` so release binaries never bundle dev IPC hooks.
+### Downloads, Watermark Remover & Shortcuts
+- **Direct Downloads + Inline Open in Files**: Saves downloaded images cleanly to your `Downloads` folder (sanitized, auto-deduplicated, URL-keyed concurrent download tracking) and injects a mini **Open in Files** folder button right next to `X` inside Gemini's `"Image downloaded"` toast.
+- **Adaptive Watermark Removal & Linux Copy Fix**: Added binary-search alpha-gain fitting (`fitOptimalAlphaGain`) to eliminate dark residual sparkle marks on newer Gemini outputs, fixed **Copy image** watermark removal on WebKitGTK via Promise-valued `ClipboardItem` + async native GTK3 clipboard IPC (`copy_png_to_clipboard`), and automatically revoked detached preview `blob:` URLs.
+- **`Ctrl + R` Reload & Clean Release Builds**: Added `Ctrl + R` / `Ctrl + Shift + R` reload shortcut and split `F8` / `F9` developer hooks into debug-only `inject/dev_debug.js` (`#[cfg(debug_assertions)]`).
 
 ## [0.1.0] - 2026-12-12
 
-- Initial release of lightweight pure-Rust + Tauri v2 Google Gemini desktop wrapper with Theme & Glassmorphism HUD, Anti-Lag Focus Mode, Granular Telemetry Blocker & UI Debloat, and opt-in local Gemini Watermark Remover extension.
+- Initial release of lightweight Rust + Tauri v2 Google Gemini desktop wrapper with Theme & Glassmorphism HUD, Anti-Lag Focus Mode, Granular Telemetry Blocker & UI Debloat, and opt-in local Gemini Watermark Remover extension.
