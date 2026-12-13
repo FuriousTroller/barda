@@ -89,7 +89,7 @@ impl AppConfig {
                     Ok(parsed) => parsed,
                     Err(err) => {
                         eprintln!(
-                            "[gemini-desktop] Failed to parse {}: {err}. Using defaults.",
+                            "[barda] Failed to parse {}: {err}. Using defaults.",
                             path.display()
                         );
                         Self::default()
@@ -97,7 +97,7 @@ impl AppConfig {
                 },
                 Err(err) => {
                     eprintln!(
-                        "[gemini-desktop] Failed to read {}: {err}. Using defaults.",
+                        "[barda] Failed to read {}: {err}. Using defaults.",
                         path.display()
                     );
                     Self::default()
@@ -107,7 +107,7 @@ impl AppConfig {
             let defaults = Self::default();
             if let Err(err) = defaults.save(path) {
                 eprintln!(
-                    "[gemini-desktop] Failed to write initial config {}: {err}",
+                    "[barda] Failed to write initial config {}: {err}",
                     path.display()
                 );
             }
@@ -216,7 +216,7 @@ mod tests {
 
     #[test]
     fn save_load_and_recover_from_corrupt_json() {
-        let dir = std::env::temp_dir().join("gemini-desktop-rust-config-test");
+        let dir = std::env::temp_dir().join("barda-config-test");
         let _ = fs::remove_dir_all(&dir);
         let path = dir.join("config.json");
 

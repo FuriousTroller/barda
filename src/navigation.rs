@@ -141,11 +141,11 @@ pub fn open_external(app: &AppHandle, url: &Url) {
     match url.scheme() {
         "http" | "https" | "mailto" | "tel" => {
             #[cfg(debug_assertions)]
-            eprintln!("[gemini-desktop] Opening external URL in browser: {url}");
+            eprintln!("[barda] Opening external URL in browser: {url}");
 
             if let Err(err) = app.opener().open_url(url.as_str(), None::<&str>) {
                 eprintln!(
-                    "[gemini-desktop] Failed to open external URL {}: {err}",
+                    "[barda] Failed to open external URL {}: {err}",
                     url
                 );
             }

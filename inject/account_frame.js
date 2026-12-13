@@ -157,6 +157,32 @@
       `;
     }
 
+    if (state.antiPeeking) {
+      const peekColor = c ? c.muted : "#c4c7c5";
+      css += `
+        [data-gd-peek-mask="1"] {
+          font-size: 0 !important;
+          line-height: 18px !important;
+          color: transparent !important;
+          text-shadow: none !important;
+        }
+        [data-gd-peek-mask="1"]::after {
+          content: "";
+          display: inline-block !important;
+          width: 72% !important;
+          min-width: 76px !important;
+          max-width: 170px !important;
+          height: 2px !important;
+          border-radius: 9999px !important;
+          background: color-mix(in srgb, ${peekColor} 45%, transparent) !important;
+          vertical-align: middle !important;
+        }
+        [data-gd-peek-avatar="1"] {
+          filter: blur(8px) brightness(0.72) !important;
+        }
+      `;
+    }
+
     style.textContent = css;
   }
 
@@ -252,6 +278,81 @@
           target.removeAttribute("data-gd-clutter-hidden");
           el.removeAttribute("data-gd-clutter-hidden");
         }
+      }
+    }
+
+    // Streamer Anti-Peeking mode: mask user display names, email addresses & avatars inside Account Switcher
+    const KNOWN_UI_PHRASES = [
+      "manage your google account",
+      "add another account",
+      "sign out",
+      "privacy policy",
+      "terms of service",
+      "brand account",
+      "upgrade to google",
+      "hide more accounts",
+      "show more accounts",
+      "more accounts",
+      "other accounts",
+      "google account",
+      "quản lý tài khoản",
+      "thêm tài khoản",
+      "đăng xuất",
+      "chính sách quyền riêng tư",
+      "điều khoản dịch vụ",
+      "tài khoản thương hiệu",
+      "nâng cấp",
+      "pro",
+      "plus",
+      "ultra",
+      "advanced",
+      "free",
+      "default",
+      "close",
+      "đóng",
+    ];
+    function isKnownUiLabel(textLower) {
+      if (!textLower || textLower.length <= 1) return true;
+      if (textLower === "•" || textLower === "·") return true;
+      for (let m = 0; m < KNOWN_UI_PHRASES.length; m++) {
+        const phrase = KNOWN_UI_PHRASES[m];
+        if (textLower === phrase || textLower.includes(phrase)) return true;
+      }
+      return false;
+    }
+
+    if (state.antiPeeking) {
+      const imgs = document.querySelectorAll("img");
+      for (let i = 0; i < imgs.length; i++) {
+        const img = imgs[i];
+        const src = (img.getAttribute("src") || "").toLowerCase();
+        const r = img.getBoundingClientRect();
+        if (
+          (r.width >= 20 && r.width <= 120 && r.height >= 20 && r.height <= 120) &&
+          (src.includes("googleusercontent.com") || src.includes("ggpht.com") || !src.includes("googlelogo"))
+        ) {
+          img.setAttribute("data-gd-peek-avatar", "1");
+        }
+      }
+
+      const nodes = document.querySelectorAll("div, span, p, h1, h2, h3, a");
+      for (let i = 0; i < nodes.length; i++) {
+        const el = nodes[i];
+        if (el.children.length > 0) continue;
+        if (el.closest("svg")) continue;
+        const txt = (el.textContent || "").replace(/\s+/g, " ").trim();
+        if (!txt) continue;
+        const lower = txt.toLowerCase();
+        const looksLikeEmail = /\S+@\S+\.\S+/.test(txt);
+        if (looksLikeEmail || (!isKnownUiLabel(lower) && txt.length >= 2 && txt.length <= 80)) {
+          el.setAttribute("data-gd-peek-mask", "1");
+        }
+      }
+    } else {
+      const masked = document.querySelectorAll("[data-gd-peek-mask], [data-gd-peek-avatar]");
+      for (let i = 0; i < masked.length; i++) {
+        masked[i].removeAttribute("data-gd-peek-mask");
+        masked[i].removeAttribute("data-gd-peek-avatar");
       }
     }
   }

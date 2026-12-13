@@ -1,35 +1,36 @@
 # Maintainer: Ludere <39379318+FuriousTroller@users.noreply.github.com>
-pkgname=gemini-debloated-bin
-pkgver=0.3.2
+pkgname=barda-bin
+pkgver=0.4.1
 pkgrel=1
-pkgdesc="Lightweight, debloated desktop wrapper for Google Gemini (Rust + Tauri v2)"
+pkgdesc="Barda — Lightweight, debloated desktop client for Google Gemini (Rust + Tauri v2)"
 arch=('x86_64')
-url="https://github.com/FuriousTroller/gemini-debloated"
+url="https://github.com/FuriousTroller/barda"
 license=('MIT')
 depends=('webkit2gtk-4.1' 'gtk3' 'hicolor-icon-theme')
-provides=('gemini-debloated')
-conflicts=('gemini-debloated')
+provides=('barda')
+conflicts=('barda' 'gemini-debloated-bin')
+replaces=('gemini-debloated-bin')
 options=('!strip')
-source=("${pkgname}-${pkgver}.tar.gz::${url}/releases/download/v${pkgver}/gemini-debloated-linux-x86_64.tar.gz")
+source=("${pkgname}-${pkgver}.tar.gz::${url}/releases/download/v${pkgver}/barda-linux-x86_64.tar.gz")
 sha256sums=('SKIP') # Replace with real sha256sum from `updpkgsums` before pushing to AUR
 
 package() {
-  install -Dm755 "${srcdir}/gemini-desktop" "${pkgdir}/usr/bin/gemini-desktop"
-  install -Dm644 "${srcdir}/gemini-desktop.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/gemini-desktop.png"
+  install -Dm755 "${srcdir}/barda" "${pkgdir}/usr/bin/barda"
+  install -Dm644 "${srcdir}/barda.png" "${pkgdir}/usr/share/icons/hicolor/256x256/apps/barda.png"
   install -Dm644 "${srcdir}/LICENSE" "${pkgdir}/usr/share/licenses/${pkgname}/LICENSE"
   install -Dm644 "${srcdir}/THIRD_PARTY_LICENSES.md" "${pkgdir}/usr/share/licenses/${pkgname}/THIRD_PARTY_LICENSES.md"
 
   install -dm755 "${pkgdir}/usr/share/applications"
-  cat > "${pkgdir}/usr/share/applications/gemini-desktop.desktop" <<'EOF'
+  cat > "${pkgdir}/usr/share/applications/barda.desktop" <<'EOF'
 [Desktop Entry]
-Name=Gemini
-Comment=Lightweight, debloated desktop wrapper for Google Gemini
-Exec=/usr/bin/gemini-desktop
-Icon=gemini-desktop
+Name=Barda
+Comment=Lightweight, debloated native desktop client for Google Gemini
+Exec=/usr/bin/barda
+Icon=barda
 Terminal=false
 Type=Application
 Categories=Network;Chat;Utility;
 StartupNotify=true
-StartupWMClass=gemini-desktop
+StartupWMClass=barda
 EOF
 }

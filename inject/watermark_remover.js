@@ -1,4 +1,4 @@
-// Gemini Watermark Remover Extension for Gemini Desktop Rust
+// Gemini Watermark Remover Extension for Barda
 // 100% local Reverse Alpha Blending — zero AI models, zero uploads, zero .innerHTML (Trusted Types safe).
 //
 // Attribution & License:

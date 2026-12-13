@@ -14,6 +14,9 @@ fn main() {
         "get_split_view_state",
         "set_split_ratio",
         "broadcast_split_drag",
+        "save_custom_bg",
+        "load_custom_bg",
+        "clear_custom_bg",
         "save_dom_layout_dump",
         "hot_reload_dev_scripts",
     ]);

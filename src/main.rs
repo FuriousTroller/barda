@@ -16,5 +16,5 @@ fn main() {
         }
     }
 
-    gemini_debloated_lib::run();
+    barda_lib::run();
 }

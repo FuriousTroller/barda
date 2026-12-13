@@ -24,6 +24,9 @@
     "allow-get-split-view-state",
     "allow-set-split-ratio",
     "allow-broadcast-split-drag",
+    "allow-save-custom-bg",
+    "allow-load-custom-bg",
+    "allow-clear-custom-bg",
     "allow-save-dom-layout-dump",
     "allow-hot-reload-dev-scripts"
   ]

@@ -24,6 +24,7 @@ const DEVTOOLS_SHORTCUT_SCRIPT: &str = include_str!("../inject/devtools_shortcut
 const DEV_DEBUG_SCRIPT: &str = include_str!("../inject/dev_debug.js");
 const ANTI_LAG_SCRIPT: &str = include_str!("../inject/anti_lag.js");
 const THEME_HUD_SCRIPT: &str = include_str!("../inject/theme_hud.js");
+const WORKSPACE_TOOLS_SCRIPT: &str = include_str!("../inject/workspace_tools.js");
 const ACCOUNT_FRAME_SCRIPT: &str = include_str!("../inject/account_frame.js");
 #[cfg(not(target_os = "windows"))]
 const AUTOSCROLL_SCRIPT: &str = include_str!("../inject/autoscroll.js");
@@ -90,6 +91,103 @@ fn save_ui_prefs(
     cfg.ui_prefs = Some(prefs);
     cfg.save(&state.config_path)
         .map_err(|err| format!("failed to save config.json: {err}"))
+}
+
+fn custom_bg_ext_for_mime(mime: &str) -> Option<&'static str> {
+    match mime.trim().to_ascii_lowercase().as_str() {
+        "image/jpeg" | "image/jpg" => Some("jpg"),
+        "image/png" => Some("png"),
+        "image/webp" => Some("webp"),
+        _ => None,
+    }
+}
+
+fn broadcast_custom_bg_changed(app: &AppHandle) {
+    if let Some(window) = app.get_window(MAIN_WEBVIEW_LABEL) {
+        let js = "window.dispatchEvent(new CustomEvent('gd-custom-bg-changed'));";
+        for wv in window.webviews() {
+            let _ = wv.eval(js);
+        }
+    }
+}
+
+#[tauri::command]
+fn save_custom_bg(
+    app: AppHandle,
+    data_base64: String,
+    mime: String,
+    state: tauri::State<'_, AppState>,
+) -> Result<bool, String> {
+    use base64::Engine as _;
+
+    let ext = custom_bg_ext_for_mime(&mime)
+        .ok_or_else(|| "unsupported wallpaper format (use PNG, JPG, or WebP)".to_string())?;
+    if data_base64.len() > 8 * 1024 * 1024 {
+        return Err("wallpaper image too large (max ~6 MiB)".to_string());
+    }
+    let bytes = base64::engine::general_purpose::STANDARD
+        .decode(data_base64.trim())
+        .map_err(|err| format!("invalid base64 wallpaper: {err}"))?;
+    let dir = state
+        .config_path
+        .parent()
+        .ok_or_else(|| "config directory unavailable".to_string())?;
+    std::fs::create_dir_all(dir)
+        .map_err(|err| format!("failed to create config dir: {err}"))?;
+
+    for old_ext in ["webp", "jpg", "png"] {
+        let p = dir.join(format!("custom_bg.{old_ext}"));
+        if p.exists() {
+            let _ = std::fs::remove_file(p);
+        }
+    }
+
+    std::fs::write(dir.join(format!("custom_bg.{ext}")), &bytes)
+        .map_err(|err| format!("failed to write wallpaper: {err}"))?;
+    broadcast_custom_bg_changed(&app);
+    Ok(true)
+}
+
+#[tauri::command]
+fn load_custom_bg(state: tauri::State<'_, AppState>) -> Result<Option<serde_json::Value>, String> {
+    use base64::Engine as _;
+
+    let Some(dir) = state.config_path.parent() else {
+        return Ok(None);
+    };
+    for (ext, mime) in [
+        ("webp", "image/webp"),
+        ("jpg", "image/jpeg"),
+        ("png", "image/png"),
+    ] {
+        let p = dir.join(format!("custom_bg.{ext}"));
+        if let Ok(meta) = std::fs::metadata(&p) {
+            if meta.len() > 0 && meta.len() <= 6 * 1024 * 1024 {
+                if let Ok(bytes) = std::fs::read(&p) {
+                    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
+                    return Ok(Some(serde_json::json!({
+                        "mime": mime,
+                        "base64": encoded,
+                    })));
+                }
+            }
+        }
+    }
+    Ok(None)
+}
+
+#[tauri::command]
+fn clear_custom_bg(app: AppHandle, state: tauri::State<'_, AppState>) -> Result<(), String> {
+    if let Some(dir) = state.config_path.parent() {
+        for old_ext in ["webp", "jpg", "png"] {
+            let p = dir.join(format!("custom_bg.{old_ext}"));
+            if p.exists() {
+                let _ = std::fs::remove_file(p);
+            }
+        }
+    }
+    broadcast_custom_bg_changed(&app);
+    Ok(())
 }
 
 #[tauri::command]
@@ -425,6 +523,7 @@ fn build_gemini_webview(
         .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
         .initialization_script(ANTI_LAG_SCRIPT)
         .initialization_script(THEME_HUD_SCRIPT)
+        .initialization_script(WORKSPACE_TOOLS_SCRIPT)
         .initialization_script_for_all_frames(ACCOUNT_FRAME_SCRIPT);
 
     #[cfg(not(target_os = "windows"))]
@@ -735,7 +834,7 @@ fn save_dom_layout_dump(dump: serde_json::Value) -> Result<String, String> {
     std::fs::write(&out_path, pretty)
         .map_err(|err| format!("failed to write {}: {err}", out_path.display()))?;
     eprintln!(
-        "[gemini-desktop] Saved DOM layout dump to {}",
+        "[barda] Saved DOM layout dump to {}",
         out_path.display()
     );
     Ok(out_path.display().to_string())
@@ -755,17 +854,31 @@ fn hot_reload_dev_scripts(webview: Webview) -> Result<(), String> {
       if (typeof window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__ === 'function') {
         try { window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__(); } catch (_) {}
       }
+      if (typeof window.__GEMINI_DESKTOP_WORKSPACE_CLEANUP__ === 'function') {
+        try { window.__GEMINI_DESKTOP_WORKSPACE_CLEANUP__(); } catch (_) {}
+      }
+      if (typeof window.__GEMINI_DESKTOP_DEV_DEBUG_CLEANUP__ === 'function') {
+        try { window.__GEMINI_DESKTOP_DEV_DEBUG_CLEANUP__(); } catch (_) {}
+      }
       window.__GEMINI_DESKTOP_ANTILAG_INSTALLED__ = false;
       window.__GEMINI_DESKTOP_WATERMARK_INSTALLED__ = false;
       window.__GEMINI_DESKTOP_HUD_INSTALLED__ = false;
-      ['gd-anti-lag-style','gd-theme-layout-style','gd-hud-host','gd-focus-window-bar'].forEach(function(id){
+      window.__GEMINI_DESKTOP_WORKSPACE_INSTALLED__ = false;
+      window.__GEMINI_DESKTOP_DEV_DEBUG_HOOK__ = false;
+      ['gd-anti-lag-style','gd-theme-layout-style','gd-custom-user-css','gd-custom-bg-layer','gd-hud-host','gd-workspace-host','gd-workspace-page-style','gd-sidebar-folders-section','gd-focus-window-bar'].forEach(function(id){
         var el = document.getElementById(id);
         if (el && el.parentNode) el.parentNode.removeChild(el);
       });
     "#;
 
-    let mut scripts = Vec::with_capacity(3);
-    for file in ["watermark_remover.js", "anti_lag.js", "theme_hud.js"] {
+    let mut scripts = Vec::with_capacity(5);
+    for file in [
+        "watermark_remover.js",
+        "anti_lag.js",
+        "theme_hud.js",
+        "workspace_tools.js",
+        "dev_debug.js",
+    ] {
         let script = std::fs::read_to_string(root.join(file))
             .map_err(|err| format!("failed to read inject/{file}: {err}"))?;
         scripts.push(script);
@@ -778,7 +891,7 @@ fn hot_reload_dev_scripts(webview: Webview) -> Result<(), String> {
         }
     }
     eprintln!(
-        "[gemini-desktop] Hot-reloaded watermark_remover.js, anti_lag.js & theme_hud.js across all panes"
+        "[barda] Hot-reloaded watermark_remover.js, anti_lag.js, theme_hud.js, workspace_tools.js & dev_debug.js across all panes"
     );
     Ok(())
 }
@@ -801,6 +914,9 @@ pub fn run() {
         get_split_view_state,
         set_split_ratio,
         broadcast_split_drag,
+        save_custom_bg,
+        load_custom_bg,
+        clear_custom_bg,
         save_dom_layout_dump,
         hot_reload_dev_scripts
     ]);
@@ -818,7 +934,10 @@ pub fn run() {
         toggle_split_view,
         get_split_view_state,
         set_split_ratio,
-        broadcast_split_drag
+        broadcast_split_drag,
+        save_custom_bg,
+        load_custom_bg,
+        clear_custom_bg
     ]);
 
     builder
@@ -863,7 +982,7 @@ pub fn run() {
             });
 
             let window = WindowBuilder::new(app, MAIN_WEBVIEW_LABEL)
-                .title("Gemini")
+                .title("Barda")
                 .inner_size(initial_width, initial_height)
                 .min_inner_size(480.0, 360.0)
                 .maximized(initial_maximized)
@@ -922,7 +1041,7 @@ pub fn run() {
                         cfg.sanitize();
                         if let Err(err) = cfg.save(&state.config_path) {
                             eprintln!(
-                                "[gemini-desktop] Failed to persist window state to {}: {err}",
+                                "[barda] Failed to persist window state to {}: {err}",
                                 state.config_path.display()
                             );
                         }
@@ -934,13 +1053,25 @@ pub fn run() {
             Ok(())
         })
         .run(tauri::generate_context!())
-        .expect("error while running Gemini Desktop");
+        .expect("error while running Barda");
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{clamp_split_ratio, deduplicate_download_path, sanitize_download_filename};
+    use super::{
+        clamp_split_ratio, custom_bg_ext_for_mime, deduplicate_download_path,
+        sanitize_download_filename,
+    };
     use std::path::Path;
+
+    #[test]
+    fn custom_bg_mime_validation() {
+        assert_eq!(custom_bg_ext_for_mime("image/jpeg"), Some("jpg"));
+        assert_eq!(custom_bg_ext_for_mime("IMAGE/PNG"), Some("png"));
+        assert_eq!(custom_bg_ext_for_mime("image/webp"), Some("webp"));
+        assert_eq!(custom_bg_ext_for_mime("image/svg+xml"), None);
+        assert_eq!(custom_bg_ext_for_mime("text/html"), None);
+    }
 
     #[test]
     fn split_ratio_clamps_bounds_and_non_finite() {
@@ -972,7 +1103,7 @@ mod tests {
 
     #[test]
     fn download_path_deduplicates_existing_files() {
-        let dir = std::env::temp_dir().join("gemini-desktop-rust-dl-test");
+        let dir = std::env::temp_dir().join("barda-dl-test");
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).expect("create temp test dir");
 

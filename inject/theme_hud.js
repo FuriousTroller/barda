@@ -16,13 +16,23 @@
 
   const STORAGE_KEY = "gemini_desktop_prefs_v1";
   const THEME_STYLE_ID = "gd-theme-layout-style";
+  const CUSTOM_CSS_STYLE_ID = "gd-custom-user-css";
+  const CUSTOM_BG_LAYER_ID = "gd-custom-bg-layer";
   const HOST_ID = "gd-hud-host";
   const FULL_WIDTH_SENTINEL = 1640;
+  const THEMES_PER_PAGE = 6;
+  const MAX_SAVED_THEMES = 12;
 
   const DEFAULT_PREFS = {
-    // "system" | "light" | "dark" | "oled" | "catppuccin" | "nord" | "tokyo" | "glass" | "stained_green"
+    // "system" | "light" | "dark" | built-in preset key | "custom_<id>"
     theme: "system",
-    customBg: "", // optional "#rrggbb" override
+    customBg: "", // optional "#rrggbb" background override
+    customSurface: "", // optional "#rrggbb" surface/card override
+    customAccent: "", // optional "#rrggbb" accent override
+    savedThemes: [], // [{ id, name, bg, surface, accent }]
+    bgImageDim: 48, // 0..85 % dark/light dimmer over custom local wallpaper
+    bgImageBlur: 2, // 0..20 px blur on custom local wallpaper
+    customCss: "", // user-injected CSS overrides (Trusted Types safe via textContent)
     glassyEffect: true, // frosted glassmorphism on menus, prompt pill, popups & modal
     glassBlur: 16, // 4..28 px
     chatWidth: 760, // 760..1600 px, or 1640 === 100% Full
@@ -33,7 +43,8 @@
     focusMode: true,
     keepLastTurns: 6,
     reducedMotionStreaming: true,
-    // Privacy, Telemetry & UI Clutter Debloat (shared with inject/debloat_telemetry.js)
+    // Privacy, Streamer Mode, Telemetry & UI Clutter Debloat (shared with inject/debloat_telemetry.js)
+    antiPeeking: false,
     blockClearcutLogs: true,
     blockGen204Pings: true,
     blockAnalyticsAds: true,
@@ -44,7 +55,10 @@
     hideAvatarMenu: true,
     hideFeedbackMenu: true,
     hideHelpMenu: true,
-    // Extensions (shared with inject/watermark_remover.js)
+    // Extensions (shared with inject/watermark_remover.js & inject/workspace_tools.js)
+    extFolders: true,
+    extHideFolderedChats: false,
+    extPromptLibrary: true,
     extWatermarkRemover: false,
     extWatermarkCleanDownload: true,
     extWatermarkCleanCopy: true,
@@ -189,7 +203,13 @@
       name: "Stained Green",
       desc: "Botanical emerald & black glass",
       swatches: ["#050a07", "#113822", "#4ade80"],
-      glass: "stained-green",
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 52% at 14% 12%, rgba(34, 197, 94, 0.25), transparent 68%)," +
+        "radial-gradient(52% 48% at 86% 16%, rgba(16, 185, 129, 0.22), transparent 66%)," +
+        "radial-gradient(56% 46% at 52% 94%, rgba(132, 204, 22, 0.15), transparent 70%)," +
+        "radial-gradient(40% 36% at 32% 58%, rgba(20, 83, 45, 0.26), transparent 72%)," +
+        "linear-gradient(155deg, rgba(5, 16, 10, 0.45) 0%, rgba(4, 8, 6, 0.72) 52%, rgba(6, 22, 13, 0.5) 100%)",
       colors: {
         isLight: false,
         bg: "#050a07",
@@ -204,6 +224,284 @@
         border: "rgba(134, 239, 172, 0.16)",
         codeBg: "#040906",
         userBubble: "#122c1d",
+      },
+    },
+    // --- Page 2: Ambient Glass Mesh Gradients ---
+    velvet_red: {
+      name: "Velvet Red",
+      desc: "Crimson wine & obsidian glass",
+      swatches: ["#0b0507", "#2b0d17", "#fb7185"],
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 52% at 15% 12%, rgba(225, 29, 72, 0.24), transparent 68%)," +
+        "radial-gradient(50% 48% at 86% 18%, rgba(159, 18, 57, 0.26), transparent 66%)," +
+        "radial-gradient(54% 46% at 52% 92%, rgba(251, 113, 133, 0.14), transparent 70%)," +
+        "linear-gradient(155deg, rgba(20, 6, 10, 0.45) 0%, rgba(9, 4, 6, 0.74) 55%, rgba(26, 8, 14, 0.5) 100%)",
+      colors: {
+        isLight: false,
+        bg: "#0b0507",
+        surface: "#12080b",
+        surfaceLow: "#0f0709",
+        surfaceMid: "#221016",
+        surfaceHigh: "#301620",
+        text: "#f9eaed",
+        muted: "#c69ea8",
+        accent: "#fb7185",
+        accentText: "#2c0610",
+        border: "rgba(251, 113, 133, 0.17)",
+        codeBg: "#090406",
+        userBubble: "#2a121b",
+      },
+    },
+    sunset_amber: {
+      name: "Sunset Amber",
+      desc: "Warm amber & charcoal glass",
+      swatches: ["#0d0805", "#2c190c", "#fbbf24"],
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 50% at 14% 12%, rgba(245, 158, 11, 0.22), transparent 68%)," +
+        "radial-gradient(52% 48% at 86% 18%, rgba(234, 88, 12, 0.22), transparent 66%)," +
+        "radial-gradient(55% 46% at 50% 94%, rgba(251, 191, 36, 0.13), transparent 72%)," +
+        "linear-gradient(155deg, rgba(22, 12, 5, 0.45) 0%, rgba(11, 7, 4, 0.74) 52%, rgba(28, 14, 6, 0.5) 100%)",
+      colors: {
+        isLight: false,
+        bg: "#0d0805",
+        surface: "#140d08",
+        surfaceLow: "#110b07",
+        surfaceMid: "#23170e",
+        surfaceHigh: "#322014",
+        text: "#f9f1e7",
+        muted: "#c9b29a",
+        accent: "#fbbf24",
+        accentText: "#291602",
+        border: "rgba(251, 191, 36, 0.16)",
+        codeBg: "#0a0604",
+        userBubble: "#2a1b10",
+      },
+    },
+    aurora_violet: {
+      name: "Aurora Violet",
+      desc: "Midnight plum & orchid glow",
+      swatches: ["#080612", "#1e1338", "#c084fc"],
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 52% at 16% 12%, rgba(168, 85, 247, 0.24), transparent 68%)," +
+        "radial-gradient(50% 46% at 86% 16%, rgba(99, 102, 241, 0.22), transparent 66%)," +
+        "radial-gradient(54% 48% at 50% 94%, rgba(56, 189, 248, 0.14), transparent 70%)," +
+        "linear-gradient(155deg, rgba(13, 8, 28, 0.45) 0%, rgba(7, 5, 16, 0.74) 55%, rgba(18, 10, 34, 0.5) 100%)",
+      colors: {
+        isLight: false,
+        bg: "#080612",
+        surface: "#0f0b1f",
+        surfaceLow: "#0c091a",
+        surfaceMid: "#1b1433",
+        surfaceHigh: "#261d46",
+        text: "#f1ebff",
+        muted: "#b3a5d1",
+        accent: "#c084fc",
+        accentText: "#1f0836",
+        border: "rgba(192, 132, 252, 0.17)",
+        codeBg: "#06040e",
+        userBubble: "#22193f",
+      },
+    },
+    abyssal_ocean: {
+      name: "Abyssal Ocean",
+      desc: "Deep sea teal & cobalt glass",
+      swatches: ["#040a10", "#0b2234", "#38bdf8"],
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 52% at 15% 12%, rgba(14, 165, 233, 0.23), transparent 68%)," +
+        "radial-gradient(52% 48% at 86% 18%, rgba(20, 184, 166, 0.2), transparent 66%)," +
+        "radial-gradient(56% 46% at 50% 94%, rgba(37, 99, 235, 0.18), transparent 72%)," +
+        "linear-gradient(155deg, rgba(4, 15, 25, 0.45) 0%, rgba(3, 8, 14, 0.74) 54%, rgba(6, 20, 32, 0.5) 100%)",
+      colors: {
+        isLight: false,
+        bg: "#040a10",
+        surface: "#08121c",
+        surfaceLow: "#060f17",
+        surfaceMid: "#0e2030",
+        surfaceHigh: "#142d42",
+        text: "#e8f4fc",
+        muted: "#95b5cb",
+        accent: "#38bdf8",
+        accentText: "#042134",
+        border: "rgba(56, 189, 248, 0.16)",
+        codeBg: "#03080d",
+        userBubble: "#112639",
+      },
+    },
+    sakura_dusk: {
+      name: "Sakura Dusk",
+      desc: "Muted rosewood & dusk blossom",
+      swatches: ["#0f080d", "#291523", "#f472b6"],
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 52% at 15% 12%, rgba(244, 114, 182, 0.22), transparent 68%)," +
+        "radial-gradient(50% 48% at 86% 18%, rgba(192, 132, 252, 0.18), transparent 66%)," +
+        "radial-gradient(56% 46% at 52% 94%, rgba(236, 72, 153, 0.14), transparent 70%)," +
+        "linear-gradient(155deg, rgba(22, 10, 19, 0.45) 0%, rgba(12, 7, 11, 0.74) 54%, rgba(28, 13, 24, 0.5) 100%)",
+      colors: {
+        isLight: false,
+        bg: "#0f080d",
+        surface: "#170d14",
+        surfaceLow: "#130a11",
+        surfaceMid: "#261521",
+        surfaceHigh: "#351e2e",
+        text: "#fbedf5",
+        muted: "#c9a5bb",
+        accent: "#f472b6",
+        accentText: "#2c061b",
+        border: "rgba(244, 114, 182, 0.17)",
+        codeBg: "#0b060a",
+        userBubble: "#2d1827",
+      },
+    },
+    cyber_teal: {
+      name: "Cyber Teal",
+      desc: "Clean mint teal & dark slate",
+      swatches: ["#050c0d", "#0e282b", "#2dd4bf"],
+      glass: "mesh",
+      meshCss:
+        "radial-gradient(58% 52% at 14% 12%, rgba(45, 212, 191, 0.22), transparent 68%)," +
+        "radial-gradient(52% 48% at 86% 16%, rgba(6, 182, 212, 0.2), transparent 66%)," +
+        "radial-gradient(56% 46% at 52% 94%, rgba(16, 185, 129, 0.15), transparent 70%)," +
+        "linear-gradient(155deg, rgba(6, 19, 21, 0.45) 0%, rgba(4, 10, 11, 0.74) 54%, rgba(7, 24, 26, 0.5) 100%)",
+      colors: {
+        isLight: false,
+        bg: "#050c0d",
+        surface: "#091517",
+        surfaceLow: "#071113",
+        surfaceMid: "#102528",
+        surfaceHigh: "#173438",
+        text: "#e8faf7",
+        muted: "#91bcb7",
+        accent: "#2dd4bf",
+        accentText: "#042622",
+        border: "rgba(45, 212, 191, 0.16)",
+        codeBg: "#04090a",
+        userBubble: "#132d31",
+      },
+    },
+    // --- Page 3: Community Dev Palettes & Aesthetic Light ---
+    rose_pine: {
+      name: "Rosé Pine",
+      desc: "Soho vibes & muted rose",
+      swatches: ["#191724", "#26233a", "#ebbcba"],
+      colors: {
+        isLight: false,
+        bg: "#191724",
+        surface: "#191724",
+        surfaceLow: "#1f1d2e",
+        surfaceMid: "#26233a",
+        surfaceHigh: "#312e47",
+        text: "#e0def4",
+        muted: "#908caa",
+        accent: "#ebbcba",
+        accentText: "#191724",
+        border: "rgba(224, 222, 244, 0.12)",
+        codeBg: "#14121d",
+        userBubble: "#2a273f",
+      },
+    },
+    gruvbox: {
+      name: "Gruvbox Dark",
+      desc: "Warm retro groove",
+      swatches: ["#1d2021", "#32302f", "#fabd2f"],
+      colors: {
+        isLight: false,
+        bg: "#1d2021",
+        surface: "#1d2021",
+        surfaceLow: "#242424",
+        surfaceMid: "#2e2c2b",
+        surfaceHigh: "#3c3836",
+        text: "#ebdbb2",
+        muted: "#bdae93",
+        accent: "#fabd2f",
+        accentText: "#1d2021",
+        border: "rgba(235, 219, 178, 0.13)",
+        codeBg: "#17191a",
+        userBubble: "#32302f",
+      },
+    },
+    dracula: {
+      name: "Dracula",
+      desc: "Classic gothic dark",
+      swatches: ["#282a36", "#21222c", "#bd93f9"],
+      colors: {
+        isLight: false,
+        bg: "#282a36",
+        surface: "#282a36",
+        surfaceLow: "#21222c",
+        surfaceMid: "#303341",
+        surfaceHigh: "#3c3f52",
+        text: "#f8f8f2",
+        muted: "#b4bed4",
+        accent: "#bd93f9",
+        accentText: "#191a21",
+        border: "rgba(248, 248, 242, 0.12)",
+        codeBg: "#1e1f29",
+        userBubble: "#383b4d",
+      },
+    },
+    kanagawa: {
+      name: "Kanagawa",
+      desc: "Sumi ink & wave blue",
+      swatches: ["#1f1f28", "#16161d", "#7e9cd8"],
+      colors: {
+        isLight: false,
+        bg: "#1f1f28",
+        surface: "#1f1f28",
+        surfaceLow: "#16161d",
+        surfaceMid: "#2a2a37",
+        surfaceHigh: "#363646",
+        text: "#dcd7ba",
+        muted: "#a6a69c",
+        accent: "#7e9cd8",
+        accentText: "#16161d",
+        border: "rgba(220, 215, 186, 0.12)",
+        codeBg: "#181820",
+        userBubble: "#2d2d3b",
+      },
+    },
+    everforest: {
+      name: "Everforest",
+      desc: "Calm forest green",
+      swatches: ["#272e33", "#2e383c", "#a7c080"],
+      colors: {
+        isLight: false,
+        bg: "#272e33",
+        surface: "#272e33",
+        surfaceLow: "#232a2e",
+        surfaceMid: "#2e383c",
+        surfaceHigh: "#374145",
+        text: "#d3c6aa",
+        muted: "#9da9a0",
+        accent: "#a7c080",
+        accentText: "#1e2326",
+        border: "rgba(211, 198, 170, 0.13)",
+        codeBg: "#1f2529",
+        userBubble: "#333d42",
+      },
+    },
+    catppuccin_latte: {
+      name: "Catppuccin Latte",
+      desc: "Soft warm paper light",
+      swatches: ["#eff1f5", "#e6e9ef", "#8839ef"],
+      colors: {
+        isLight: true,
+        bg: "#eff1f5",
+        surface: "#eff1f5",
+        surfaceLow: "#e6e9ef",
+        surfaceMid: "#dce0e8",
+        surfaceHigh: "#ccd0da",
+        text: "#4c4f69",
+        muted: "#6c6f85",
+        accent: "#8839ef",
+        accentText: "#ffffff",
+        border: "rgba(76, 79, 105, 0.14)",
+        codeBg: "#e6e9ef",
+        userBubble: "#dce0e8",
       },
     },
   };
@@ -226,7 +524,8 @@
     { label: "JetBrains Mono", value: '"JetBrains Mono"' },
   ];
 
-  const VALID_THEMES = new Set(["system", "light", "dark"].concat(Object.keys(COLOR_PRESETS)));
+  const BUILTIN_PRESET_KEYS = Object.keys(COLOR_PRESETS);
+  const VALID_BUILTIN_THEMES = new Set(["system", "light", "dark"].concat(BUILTIN_PRESET_KEYS));
 
   let prefs = loadLocalPrefs();
   let activeModal = null; // null | "theme" | "telemetry" | "extensions"
@@ -234,6 +533,10 @@
   let refs = {};
   let saveIpcTimer = null;
   let linuxDmabufDisabled = null; // null on non-Linux, boolean on Linux
+  let themeCarouselPage = 0;
+  let customBgBlobUrl = "";
+  let customBgLoaded = false;
+  let lastPeekUrl = "";
 
   // --- Pure DOM Helper (Zero innerHTML, 100% Trusted Types Safe) ---
   function h(tag, props, children) {
@@ -309,40 +612,61 @@
     return lum > 0.6;
   }
 
-  function derivePaletteFromCustomBg(bgHex, basePalette) {
-    const light = isLightHex(bgHex);
-    if (light) {
-      return {
-        isLight: true,
-        bg: bgHex,
-        surface: bgHex,
-        surfaceLow: shiftHex(bgHex, -10),
-        surfaceMid: shiftHex(bgHex, -16),
-        surfaceHigh: shiftHex(bgHex, -24),
-        text: "#1f1f1f",
-        muted: "#444746",
-        accent: basePalette && !basePalette.isLight ? "#0b57d0" : (basePalette ? basePalette.accent : "#0b57d0"),
-        accentText: "#ffffff",
-        border: "rgba(31, 31, 31, 0.13)",
-        codeBg: shiftHex(bgHex, -12),
-        userBubble: shiftHex(bgHex, -15),
-      };
-    }
+  function derivePaletteFromColors(bgHex, surfaceHex, accentHex, basePalette) {
+    const effectiveBg = isHexColor(bgHex) ? bgHex : (basePalette ? basePalette.bg : "#131314");
+    const light = isLightHex(effectiveBg);
+    const surfLow = isHexColor(surfaceHex)
+      ? surfaceHex
+      : isHexColor(bgHex)
+      ? shiftHex(effectiveBg, light ? -10 : 8)
+      : (basePalette ? basePalette.surfaceLow : shiftHex(effectiveBg, light ? -10 : 8));
+    const surfMid = isHexColor(surfaceHex)
+      ? shiftHex(surfLow, light ? -8 : 10)
+      : isHexColor(bgHex)
+      ? shiftHex(effectiveBg, light ? -16 : 16)
+      : (basePalette ? basePalette.surfaceMid : shiftHex(effectiveBg, light ? -16 : 16));
+    const surfHigh = isHexColor(surfaceHex)
+      ? shiftHex(surfLow, light ? -16 : 20)
+      : isHexColor(bgHex)
+      ? shiftHex(effectiveBg, light ? -24 : 25)
+      : (basePalette ? basePalette.surfaceHigh : shiftHex(effectiveBg, light ? -24 : 25));
+
+    const accent = isHexColor(accentHex)
+      ? accentHex
+      : basePalette && basePalette.isLight === light
+      ? basePalette.accent
+      : (light ? "#0b57d0" : "#a8c7fa");
+    const accentText = isLightHex(accent) ? "#0b1116" : "#ffffff";
+
     return {
-      isLight: false,
-      bg: bgHex,
-      surface: bgHex,
-      surfaceLow: shiftHex(bgHex, 8),
-      surfaceMid: shiftHex(bgHex, 16),
-      surfaceHigh: shiftHex(bgHex, 25),
-      text: "#e3e3e3",
-      muted: "#c4c7c5",
-      accent: basePalette && !basePalette.isLight ? basePalette.accent : "#a8c7fa",
-      accentText: "#062e6f",
-      border: "rgba(255, 255, 255, 0.11)",
-      codeBg: shiftHex(bgHex, 10),
-      userBubble: shiftHex(bgHex, 18),
+      isLight: light,
+      bg: effectiveBg,
+      surface: effectiveBg,
+      surfaceLow: surfLow,
+      surfaceMid: surfMid,
+      surfaceHigh: surfHigh,
+      text: light ? "#1f1f1f" : "#e3e3e3",
+      muted: light ? "#444746" : "#c4c7c5",
+      accent: accent,
+      accentText: accentText,
+      border: light ? "rgba(31, 31, 31, 0.13)" : "rgba(255, 255, 255, 0.12)",
+      codeBg: isHexColor(bgHex) || isHexColor(surfaceHex)
+        ? shiftHex(effectiveBg, light ? -10 : 6)
+        : (basePalette ? basePalette.codeBg : shiftHex(effectiveBg, light ? -10 : 6)),
+      userBubble: isHexColor(surfaceHex)
+        ? surfMid
+        : isHexColor(bgHex)
+        ? shiftHex(effectiveBg, light ? -15 : 18)
+        : (basePalette ? basePalette.userBubble : surfMid),
     };
+  }
+
+  function findSavedThemeById(id, list) {
+    const arr = Array.isArray(list) ? list : (prefs && Array.isArray(prefs.savedThemes) ? prefs.savedThemes : []);
+    for (let i = 0; i < arr.length; i++) {
+      if (arr[i] && arr[i].id === id) return arr[i];
+    }
+    return null;
   }
 
   function systemPrefersDark() {
@@ -356,6 +680,8 @@
   function resolveActivePalette() {
     let base = null;
     let glassKind = "";
+    let meshCss = "";
+    let isSavedCustom = false;
 
     if (prefs.theme === "light") {
       base = GEMINI_LIGHT;
@@ -366,35 +692,107 @@
     } else if (COLOR_PRESETS[prefs.theme]) {
       base = COLOR_PRESETS[prefs.theme].colors;
       glassKind = COLOR_PRESETS[prefs.theme].glass || "";
+      meshCss = COLOR_PRESETS[prefs.theme].meshCss || "";
     } else {
-      base = GEMINI_DARK;
+      const saved = findSavedThemeById(prefs.theme);
+      if (saved) {
+        base = derivePaletteFromColors(saved.bg, saved.surface, saved.accent, GEMINI_DARK);
+        isSavedCustom = true;
+      } else {
+        base = GEMINI_DARK;
+      }
     }
 
-    if (isHexColor(prefs.customBg)) {
+    const hasBgOverride = isHexColor(prefs.customBg);
+    const hasSurfaceOverride = isHexColor(prefs.customSurface);
+    const hasAccentOverride = isHexColor(prefs.customAccent);
+    const hasWallpaper = !!customBgBlobUrl;
+
+    if (hasBgOverride || hasSurfaceOverride || hasAccentOverride) {
+      const derived = derivePaletteFromColors(
+        hasBgOverride ? prefs.customBg.trim() : "",
+        hasSurfaceOverride ? prefs.customSurface.trim() : "",
+        hasAccentOverride ? prefs.customAccent.trim() : "",
+        base
+      );
+      const keepMesh = !hasBgOverride && !hasWallpaper && !!glassKind;
       return {
-        palette: derivePaletteFromCustomBg(prefs.customBg.trim(), base),
-        isGlass: false,
-        glassKind: "",
+        palette: derived,
+        isGlass: keepMesh || hasWallpaper,
+        glassKind: keepMesh ? glassKind : "",
+        meshCss: keepMesh ? meshCss : "",
+        hasWallpaper: hasWallpaper,
         isOverride: true,
       };
     }
 
-    // For "system", only override colors if user picked a custom background;
-    // for "light" and "dark", explicitly enforce Gemini's native Light/Dark tokens & body classes.
-    const isOverride = prefs.theme !== "system";
-    return { palette: base, isGlass: !!glassKind, glassKind: glassKind, isOverride: isOverride };
+    // For "system", only override colors if user picked a custom color or wallpaper;
+    // for "light", "dark", built-in or saved presets, explicitly enforce tokens & body classes.
+    const isOverride = prefs.theme !== "system" || isSavedCustom || hasWallpaper;
+    return {
+      palette: base,
+      isGlass: !!glassKind || hasWallpaper,
+      glassKind: hasWallpaper ? "" : glassKind,
+      meshCss: hasWallpaper ? "" : meshCss,
+      hasWallpaper: hasWallpaper,
+      isOverride: isOverride,
+    };
+  }
+
+  function sanitizeSavedThemes(rawList) {
+    if (!Array.isArray(rawList)) return [];
+    const seen = new Set();
+    const out = [];
+    for (let i = 0; i < rawList.length && out.length < MAX_SAVED_THEMES; i++) {
+      const item = rawList[i];
+      if (!item || typeof item !== "object") continue;
+      const id = typeof item.id === "string" && /^custom_[a-z0-9_-]{1,32}$/i.test(item.id)
+        ? item.id
+        : "";
+      const name = typeof item.name === "string" ? item.name.replace(/\s+/g, " ").trim().slice(0, 26) : "";
+      if (!id || !name || seen.has(id)) continue;
+      if (!isHexColor(item.bg)) continue;
+      const bg = item.bg.trim().toLowerCase();
+      const surface = isHexColor(item.surface) ? item.surface.trim().toLowerCase() : "";
+      const accent = isHexColor(item.accent) ? item.accent.trim().toLowerCase() : "";
+      seen.add(id);
+      out.push({ id: id, name: name, bg: bg, surface: surface, accent: accent });
+    }
+    return out;
   }
 
   function sanitizePrefs(raw) {
-    const out = Object.assign({}, DEFAULT_PREFS);
+    const out = Object.assign({}, DEFAULT_PREFS, { savedThemes: [] });
     if (!raw || typeof raw !== "object") return out;
-    if (typeof raw.theme === "string" && VALID_THEMES.has(raw.theme)) {
-      out.theme = raw.theme;
-    } else if (raw.theme === "native") {
-      out.theme = "system";
+    out.savedThemes = sanitizeSavedThemes(raw.savedThemes);
+
+    if (typeof raw.theme === "string") {
+      if (VALID_BUILTIN_THEMES.has(raw.theme) || findSavedThemeById(raw.theme, out.savedThemes)) {
+        out.theme = raw.theme;
+      } else if (raw.theme === "native") {
+        out.theme = "system";
+      }
     }
     if (typeof raw.customBg === "string") {
       out.customBg = isHexColor(raw.customBg) ? raw.customBg.trim().toLowerCase() : "";
+    }
+    if (typeof raw.customSurface === "string") {
+      out.customSurface = isHexColor(raw.customSurface) ? raw.customSurface.trim().toLowerCase() : "";
+    }
+    if (typeof raw.customAccent === "string") {
+      out.customAccent = isHexColor(raw.customAccent) ? raw.customAccent.trim().toLowerCase() : "";
+    }
+    if (typeof raw.bgImageDim === "number" && Number.isFinite(raw.bgImageDim)) {
+      out.bgImageDim = Math.max(0, Math.min(85, Math.round(raw.bgImageDim)));
+    }
+    if (typeof raw.bgImageBlur === "number" && Number.isFinite(raw.bgImageBlur)) {
+      out.bgImageBlur = Math.max(0, Math.min(20, Math.round(raw.bgImageBlur)));
+    }
+    if (typeof raw.customCss === "string") {
+      out.customCss = raw.customCss.slice(0, 65536);
+    }
+    if (typeof raw.antiPeeking === "boolean") {
+      out.antiPeeking = raw.antiPeeking;
     }
     if (typeof raw.glassyEffect === "boolean") {
       out.glassyEffect = raw.glassyEffect;
@@ -436,6 +834,11 @@
     if (typeof raw.hideAvatarMenu === "boolean") out.hideAvatarMenu = raw.hideAvatarMenu;
     if (typeof raw.hideFeedbackMenu === "boolean") out.hideFeedbackMenu = raw.hideFeedbackMenu;
     if (typeof raw.hideHelpMenu === "boolean") out.hideHelpMenu = raw.hideHelpMenu;
+    if (typeof raw.extFolders === "boolean") out.extFolders = raw.extFolders;
+    if (typeof raw.extHideFolderedChats === "boolean") {
+      out.extHideFolderedChats = raw.extHideFolderedChats;
+    }
+    if (typeof raw.extPromptLibrary === "boolean") out.extPromptLibrary = raw.extPromptLibrary;
     if (typeof raw.extWatermarkRemover === "boolean") {
       out.extWatermarkRemover = raw.extWatermarkRemover;
     }
@@ -467,6 +870,8 @@
     );
   }
 
+  const WORKSPACE_STORAGE_KEY = "gemini_desktop_workspace_v1";
+
   function persistPrefs() {
     try {
       localStorage.setItem(STORAGE_KEY, JSON.stringify(prefs));
@@ -476,7 +881,12 @@
     if (typeof invoke === "function") {
       if (saveIpcTimer) clearTimeout(saveIpcTimer);
       saveIpcTimer = setTimeout(function () {
-        invoke("save_ui_prefs", { prefs: prefs }).catch(function () {});
+        const payload = Object.assign({}, prefs);
+        try {
+          const wsRaw = localStorage.getItem(WORKSPACE_STORAGE_KEY);
+          if (wsRaw) payload._workspace = JSON.parse(wsRaw);
+        } catch (_) {}
+        invoke("save_ui_prefs", { prefs: payload }).catch(function () {});
       }, 300);
     }
   }
@@ -487,6 +897,17 @@
     invoke("get_ui_prefs")
       .then(function (remotePrefs) {
         if (remotePrefs && typeof remotePrefs === "object") {
+          if (remotePrefs._workspace && !localStorage.getItem(WORKSPACE_STORAGE_KEY)) {
+            try {
+              localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(remotePrefs._workspace));
+              if (
+                window.__GEMINI_DESKTOP_WORKSPACE__ &&
+                typeof window.__GEMINI_DESKTOP_WORKSPACE__.reloadFromStorage === "function"
+              ) {
+                window.__GEMINI_DESKTOP_WORKSPACE__.reloadFromStorage();
+              }
+            } catch (_) {}
+          }
           if (!localStorage.getItem(STORAGE_KEY)) {
             prefs = sanitizePrefs(remotePrefs);
             try {
@@ -563,18 +984,33 @@
           box-sizing: border-box !important;
         }
 
-        /* Gemini LR26 caps AI content & action footer at max-width: 708px + margin-inline: auto
-           INSIDE message-content/.markdown and .response-container-footer. Unlock them directly! */
+        /* Gemini LR26 caps AI content, thinking/processing header & action footer at max-width: 708px
+           + margin-inline: auto INSIDE response wrappers. Unlock them all cleanly! */
+        html body conversation-container > *,
+        html body .conversation-container > *,
         html body model-response,
+        html body model-response > *,
         html body model-response response-container,
+        html body model-response response-container > *,
         html body model-response .response-container,
+        html body model-response .response-container > *,
         html body model-response .response-container-content,
+        html body model-response .response-container-content > *,
         html body model-response .presented-response-container,
+        html body model-response .presented-response-container > *,
         html body model-response .response-content,
+        html body model-response .response-content > *,
         html body model-response .response-container-header,
+        html body model-response .response-container-header > *,
         html body model-response .response-container-footer,
         html body model-response model-thoughts,
+        html body model-response model-thoughts > *,
         html body model-response .model-thoughts,
+        html body model-response .model-thoughts > *,
+        html body model-response .thoughts-wrapper,
+        html body model-response .thoughts-container,
+        html body model-response .thoughts-header,
+        html body model-response .thoughts-content,
         html body model-response structured-content-container,
         html body model-response structured-content-container > div,
         html body model-response message-content,
@@ -603,13 +1039,23 @@
           box-sizing: border-box !important;
         }
 
+        html body conversation-container > *,
+        html body .conversation-container > *,
         html body model-response,
+        html body model-response > *,
+        html body model-response response-container,
         html body model-response .response-container,
         html body model-response .response-container-content,
         html body model-response .presented-response-container,
         html body model-response .response-content,
         html body model-response .response-container-header,
         html body model-response .response-container-footer,
+        html body model-response model-thoughts,
+        html body model-response .model-thoughts,
+        html body model-response .thoughts-wrapper,
+        html body model-response .thoughts-container,
+        html body model-response .thoughts-header,
+        html body model-response .thoughts-content,
         html body model-response structured-content-container,
         html body model-response message-content,
         html body model-response .markdown,
@@ -710,8 +1156,7 @@
       }
       ${prefs.hideUpgradeUltra ? ".settings-upgrade-menu-item { display: none !important; }" : ""}
 
-      /* Native-styled Reload & Split View buttons dynamically matched to Gemini's Search icon */
-      #gd-sidebar-reload-btn,
+      /* Native-styled Split View button dynamically matched to Gemini's Search icon */
       #gd-sidebar-split-btn {
         appearance: none;
         display: inline-flex;
@@ -731,7 +1176,6 @@
         transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
       }
 
-      #gd-sidebar-reload-btn:hover,
       #gd-sidebar-split-btn:hover {
         background-color: rgba(128, 128, 128, 0.16);
         color: var(--gd-on-surface, #e3e3e3);
@@ -739,14 +1183,70 @@
       }
 
       #gd-sidebar-split-btn[data-active="1"] {
-        color: var(--gd-accent, #a8c7fa);
-        background-color: color-mix(in srgb, var(--gd-accent, #a8c7fa) 16%, transparent);
-        opacity: 1;
+        color: var(--gd-on-surface-muted, #c4c7c5);
+        background-color: transparent;
+        opacity: 0.96;
       }
 
-      #gd-sidebar-reload-btn:active,
       #gd-sidebar-split-btn:active {
         transform: scale(0.92);
+      }
+
+      /* Split View compact sidebar header: native Gemini logo + 3 identical, evenly spaced icon buttons */
+      html[data-gd-split-open="1"] [data-gd-split-nav-group="1"] {
+        display: flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+        margin-left: auto !important;
+        flex-shrink: 0 !important;
+      }
+
+      html[data-gd-split-open="1"] [data-gd-split-header-row="1"] {
+        display: flex !important;
+        align-items: center !important;
+        gap: 6px !important;
+      }
+
+      html[data-gd-split-open="1"] #gd-sidebar-split-btn[data-gd-push-right="1"] {
+        margin-left: auto !important;
+      }
+
+      html[data-gd-split-open="1"] #gd-sidebar-split-btn {
+        display: inline-flex !important;
+      }
+
+      /* Never force display on native Google buttons so hidden rail/mobile buttons stay hidden */
+      html[data-gd-split-open="1"] #gd-sidebar-split-btn,
+      html[data-gd-split-open="1"] [data-gd-nav-icon-btn="1"] {
+        width: 34px !important;
+        height: 34px !important;
+        min-width: 34px !important;
+        max-width: 34px !important;
+        padding: 0 !important;
+        margin: 0 !important;
+        border-radius: 9999px !important;
+        align-items: center !important;
+        justify-content: center !important;
+        color: var(--gd-on-surface-muted, #c4c7c5) !important;
+        background-color: transparent !important;
+        flex-shrink: 0 !important;
+      }
+
+      html[data-gd-split-open="1"] #gd-sidebar-split-btn:hover,
+      html[data-gd-split-open="1"] [data-gd-nav-icon-btn="1"]:hover {
+        background-color: rgba(128, 128, 128, 0.16) !important;
+        color: var(--gd-on-surface, #e3e3e3) !important;
+      }
+
+      html[data-gd-split-open="1"] [data-gd-nav-icon-btn="1"] mat-icon,
+      html[data-gd-split-open="1"] [data-gd-nav-icon-btn="1"] .google-symbols,
+      html[data-gd-split-open="1"] [data-gd-nav-icon-btn="1"] svg,
+      html[data-gd-split-open="1"] #gd-sidebar-split-btn svg {
+        width: 18px !important;
+        height: 18px !important;
+        font-size: 18px !important;
+        line-height: 18px !important;
+        color: var(--gd-on-surface-muted, #c4c7c5) !important;
       }
 
       html[data-gd-split-pane="right"] body {
@@ -975,12 +1475,23 @@
         : c.userBubble;
 
       css += `
+        :root {
+          --gd-subpage-bg: ${isGlass ? "transparent" : surfaceMain};
+          --gd-subpage-card-bg: ${surfaceMid};
+          --gd-subpage-card-border: ${c.border};
+        }
+
         :root,
         body,
         .dark-theme,
         .light-theme,
-        .cdk-overlay-container {
+        .cdk-overlay-container,
+        chat-app,
+        bard-sidenav-content,
+        mat-sidenav-content,
+        main {
           --gem-sys-color--surface: ${surfaceMain} !important;
+          --gem-sys-color--background: ${surfaceMain} !important;
           --gem-sys-color--surface-dim: ${surfaceLow} !important;
           --gem-sys-color--surface-bright: ${surfaceHigh} !important;
           --gem-sys-color--surface-container-lowest: ${surfaceLow} !important;
@@ -1000,6 +1511,10 @@
           --gem-sys-color--outline-variant: ${c.border} !important;
 
           --gm3-sys-color-surface: ${surfaceMain} !important;
+          --gm3-sys-color-background: ${surfaceMain} !important;
+          --gm3-sys-color-surface-dim: ${surfaceLow} !important;
+          --gm3-sys-color-surface-bright: ${surfaceHigh} !important;
+          --gm3-sys-color-surface-container-lowest: ${surfaceLow} !important;
           --gm3-sys-color-surface-container: ${surfaceMid} !important;
           --gm3-sys-color-surface-container-low: ${surfaceLow} !important;
           --gm3-sys-color-surface-container-high: ${surfaceHigh} !important;
@@ -1007,12 +1522,47 @@
           --gm3-sys-color-on-surface: ${c.text} !important;
           --gm3-sys-color-on-surface-variant: ${c.muted} !important;
           --gm3-sys-color-primary: ${c.accent} !important;
+          --gm3-sys-color-on-primary: ${c.accentText} !important;
           --gm3-sys-color-primary-container: ${accentTintBg} !important;
           --gm3-sys-color-on-primary-container: ${c.text} !important;
           --gm3-sys-color-secondary-container: ${accentTintBg} !important;
           --gm3-sys-color-on-secondary-container: ${c.text} !important;
+          --gm3-sys-color-outline: ${c.border} !important;
+          --gm3-sys-color-outline-variant: ${c.border} !important;
+
+          --mat-sys-surface: ${surfaceMain} !important;
+          --mat-sys-background: ${surfaceMain} !important;
+          --mat-sys-surface-dim: ${surfaceLow} !important;
+          --mat-sys-surface-bright: ${surfaceHigh} !important;
+          --mat-sys-surface-container-lowest: ${surfaceLow} !important;
+          --mat-sys-surface-container-low: ${surfaceLow} !important;
+          --mat-sys-surface-container: ${surfaceMid} !important;
+          --mat-sys-surface-container-high: ${surfaceHigh} !important;
+          --mat-sys-surface-container-highest: ${surfaceHigh} !important;
+          --mat-sys-on-surface: ${c.text} !important;
+          --mat-sys-on-surface-variant: ${c.muted} !important;
+          --mat-sys-primary: ${c.accent} !important;
+          --mat-sys-on-primary: ${c.accentText} !important;
+          --mat-sys-primary-container: ${accentTintBg} !important;
+          --mat-sys-on-primary-container: ${c.text} !important;
+          --mat-sys-secondary-container: ${accentTintBg} !important;
+          --mat-sys-on-secondary-container: ${c.text} !important;
+          --mat-sys-outline: ${c.border} !important;
+          --mat-sys-outline-variant: ${c.border} !important;
+
+          --sys-surface: ${surfaceMain} !important;
+          --sys-background: ${surfaceMain} !important;
+          --sys-surface-container-low: ${surfaceLow} !important;
+          --sys-surface-container: ${surfaceMid} !important;
+          --sys-surface-container-high: ${surfaceHigh} !important;
+          --sys-surface-container-highest: ${surfaceHigh} !important;
+          --sys-on-surface: ${c.text} !important;
+          --sys-on-surface-variant: ${c.muted} !important;
+          --sys-primary: ${c.accent} !important;
+          --sys-outline: ${c.border} !important;
 
           --bard-color-surface: ${surfaceMain} !important;
+          --bard-color-background: ${surfaceMain} !important;
           --bard-color-main-background: ${surfaceMain} !important;
           --bard-color-sidenav-background: ${surfaceLow} !important;
           --bard-color-surface-container: ${surfaceMid} !important;
@@ -1024,6 +1574,8 @@
           --bard-color-inline-code-background: ${c.codeBg} !important;
           --bard-color-user-query-bubble: ${userBubbleBg} !important;
 
+          --mdc-theme-surface: ${surfaceMain} !important;
+          --mdc-theme-background: ${c.bg} !important;
           --mat-app-background-color: ${c.bg} !important;
           --mat-sidenav-container-background-color: ${isGlass ? "transparent" : surfaceMain} !important;
           --mat-sidenav-content-background-color: ${isGlass ? "transparent" : surfaceMain} !important;
@@ -1032,6 +1584,11 @@
           --mdc-menu-container-color: ${surfaceHigh} !important;
           --mat-dialog-container-color: ${surfaceHigh} !important;
           --mdc-dialog-container-color: ${surfaceHigh} !important;
+          --mat-card-elevated-container-color: ${surfaceMid} !important;
+          --mat-card-outlined-container-color: ${surfaceMid} !important;
+          --mat-expansion-container-background-color: ${surfaceMid} !important;
+          --mat-list-list-item-container-color: transparent !important;
+          --mat-table-background-color: ${surfaceMid} !important;
           scrollbar-color: ${c.border} transparent;
         }
 
@@ -1047,10 +1604,54 @@
         bard-sidenav-container,
         bard-sidenav-content,
         mat-sidenav-container,
-        mat-sidenav-content {
+        mat-sidenav-content,
+        bard-sidenav-content > :not(#${HOST_ID}):not(input-container):not(top-bar-actions),
+        mat-sidenav-content > :not(#${HOST_ID}):not(input-container):not(top-bar-actions),
+        main > :not(#${HOST_ID}):not(input-container):not(top-bar-actions):not(bard-sidenav),
+        router-outlet + *,
+        .remy-page,
+        scheduled-tasks-tab,
+        .scheduled-tasks-layout,
+        .tasks-pane,
+        html body [data-gd-subpage-bg="1"] {
           background-color: ${isGlass ? "transparent" : surfaceMain} !important;
           ${isGlass ? "background-image: none !important;" : ""}
           color: ${c.text} !important;
+        }
+
+        html:not(#gd-x):not(#gd-y) body [data-gd-subpage-bg="1"] {
+          background-color: var(--gd-subpage-bg) !important;
+          ${isGlass ? "background-image: none !important;" : ""}
+          color: ${c.text} !important;
+        }
+
+        html body .schedules-list-item,
+        html body .suggested-schedule-item {
+          background-color: ${surfaceMid} !important;
+          color: ${c.text} !important;
+        }
+
+        html body .schedules-list-item::before,
+        html body .suggested-schedule-item::before {
+          background-color: ${c.border} !important;
+        }
+
+        html body .side-pane {
+          background-color: ${surfaceLow} !important;
+          color: ${c.text} !important;
+          border: 1px solid ${c.border} !important;
+          ${glassOn ? "backdrop-filter: blur(" + Math.min(blurPx, 18) + "px) saturate(140%) !important; -webkit-backdrop-filter: blur(" + Math.min(blurPx, 18) + "px) saturate(140%) !important;" : ""}
+        }
+
+        html body mat-card,
+        html body .mat-mdc-card,
+        html body mat-expansion-panel,
+        html body .mat-expansion-panel,
+        html:not(#gd-x):not(#gd-y) body [data-gd-subpage-card="1"] {
+          background-color: var(--gd-subpage-card-bg) !important;
+          color: ${c.text} !important;
+          border: 1px solid var(--gd-subpage-card-border) !important;
+          ${glassOn ? "backdrop-filter: blur(" + Math.min(blurPx, 16) + "px) saturate(135%) !important; -webkit-backdrop-filter: blur(" + Math.min(blurPx, 16) + "px) saturate(135%) !important;" : ""}
         }
 
         ${
@@ -1264,36 +1865,106 @@
         }
       `;
 
-      if (glassKind === "mesh") {
-        const meshStrength = (0.18 + (1 - opacityAlpha) * 0.25).toFixed(2);
+      if (resolved.hasWallpaper) {
         css += `
-          body {
+          html {
             background-color: ${c.bg} !important;
-            background-image:
-              radial-gradient(60% 52% at 15% 12%, rgba(99, 102, 241, ${meshStrength}), transparent 70%),
-              radial-gradient(50% 45% at 86% 18%, rgba(56, 189, 248, ${meshStrength}), transparent 68%),
-              radial-gradient(55% 50% at 52% 92%, rgba(168, 85, 247, ${meshStrength}), transparent 72%) !important;
-            background-size: 100% 100% !important;
-            background-repeat: no-repeat !important;
+          }
+          body {
+            background-color: transparent !important;
+            background-image: none !important;
+          }
+          #${CUSTOM_BG_LAYER_ID} {
+            position: fixed !important;
+            inset: 0 !important;
+            z-index: -1 !important;
+            pointer-events: none !important;
+            overflow: hidden !important;
+          }
+          #${CUSTOM_BG_LAYER_ID} img {
+            width: 100% !important;
+            height: 100% !important;
+            object-fit: cover !important;
+            display: block !important;
+            filter: blur(${prefs.bgImageBlur}px) !important;
+            transform: scale(${prefs.bgImageBlur > 0 ? "1.05" : "1"}) !important;
+          }
+          #${CUSTOM_BG_LAYER_ID} .gd-custom-bg-scrim {
+            position: absolute !important;
+            inset: 0 !important;
+            background: ${c.isLight ? "rgba(255, 255, 255, " : "rgba(0, 0, 0, "}${(prefs.bgImageDim / 100).toFixed(2)}) !important;
           }
         `;
-      } else if (glassKind === "stained-green") {
-        // Silky modern deep black + botanical emerald/mint glass mesh (zero grid lines, pure CSS)
+      } else if (glassKind === "mesh") {
+        const meshStrength = (0.18 + (1 - opacityAlpha) * 0.25).toFixed(2);
+        const meshBg =
+          resolved.meshCss ||
+          `radial-gradient(60% 52% at 15% 12%, rgba(99, 102, 241, ${meshStrength}), transparent 70%),
+           radial-gradient(50% 45% at 86% 18%, rgba(56, 189, 248, ${meshStrength}), transparent 68%),
+           radial-gradient(55% 50% at 52% 92%, rgba(168, 85, 247, ${meshStrength}), transparent 72%)`;
         css += `
           body {
             background-color: ${c.bg} !important;
-            background-image:
-              radial-gradient(58% 52% at 14% 12%, rgba(34, 197, 94, 0.25), transparent 68%),
-              radial-gradient(52% 48% at 86% 16%, rgba(16, 185, 129, 0.22), transparent 66%),
-              radial-gradient(56% 46% at 52% 94%, rgba(132, 204, 22, 0.15), transparent 70%),
-              radial-gradient(40% 36% at 32% 58%, rgba(20, 83, 45, 0.26), transparent 72%),
-              linear-gradient(155deg, rgba(5, 16, 10, 0.45) 0%, rgba(4, 8, 6, 0.72) 52%, rgba(6, 22, 13, 0.5) 100%) !important;
+            background-image: ${meshBg} !important;
             background-size: 100% 100% !important;
             background-repeat: no-repeat !important;
             background-attachment: fixed !important;
           }
         `;
       }
+    }
+
+    // Streamer Anti-Peeking Mode: frame-0 pure-CSS hairline bar masking (zero flash on sidebar expand/collapse)
+    if (prefs.antiPeeking) {
+      css += `
+        html[data-gd-anti-peeking="1"] [data-gd-peek-mask="1"],
+        html[data-gd-anti-peeking="1"] side-navigation-v2 .conversation-title:not([data-gd-peek-open="1"]),
+        html[data-gd-anti-peeking="1"] side-navigation-content .conversation-title:not([data-gd-peek-open="1"]),
+        html[data-gd-anti-peeking="1"] side-navigation-v2 a[href*="/app/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"]),
+        html[data-gd-anti-peeking="1"] side-navigation-v2 a[href*="/notebook/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"]),
+        html[data-gd-anti-peeking="1"] side-navigation-content a[href*="/app/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"]),
+        html[data-gd-anti-peeking="1"] side-navigation-content a[href*="/notebook/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"]) {
+          font-size: 0 !important;
+          line-height: 18px !important;
+          color: transparent !important;
+          text-shadow: none !important;
+          flex: 1 1 auto !important;
+        }
+        html[data-gd-anti-peeking="1"] [data-gd-peek-mask="1"] *,
+        html[data-gd-anti-peeking="1"] side-navigation-v2 .conversation-title:not([data-gd-peek-open="1"]) *,
+        html[data-gd-anti-peeking="1"] side-navigation-content .conversation-title:not([data-gd-peek-open="1"]) * {
+          font-size: 0 !important;
+          color: transparent !important;
+        }
+        html[data-gd-anti-peeking="1"] [data-gd-peek-mask="1"]::after,
+        html[data-gd-anti-peeking="1"] side-navigation-v2 .conversation-title:not([data-gd-peek-open="1"])::after,
+        html[data-gd-anti-peeking="1"] side-navigation-content .conversation-title:not([data-gd-peek-open="1"])::after,
+        html[data-gd-anti-peeking="1"] side-navigation-v2 a[href*="/app/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"])::after,
+        html[data-gd-anti-peeking="1"] side-navigation-v2 a[href*="/notebook/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"])::after,
+        html[data-gd-anti-peeking="1"] side-navigation-content a[href*="/app/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"])::after,
+        html[data-gd-anti-peeking="1"] side-navigation-content a[href*="/notebook/"]:not(.selected):not(.active):not([aria-current="page"]):not([data-gd-peek-open="1"]) [class*="title" i]:not([data-gd-peek-open="1"])::after {
+          content: "";
+          display: inline-block !important;
+          width: 92% !important;
+          min-width: 158px !important;
+          max-width: 204px !important;
+          height: 2px !important;
+          border-radius: 9999px !important;
+          background: color-mix(in srgb, var(--gd-on-surface-muted, #c4c7c5) 42%, transparent) !important;
+          vertical-align: middle !important;
+        }
+        html[data-gd-anti-peeking="1"] [data-gd-peek-mask="1"][data-gd-peek-compact="1"]::after {
+          min-width: 96px !important;
+          max-width: 132px !important;
+        }
+        html[data-gd-anti-peeking="1"] [data-gd-peek-avatar="1"],
+        html[data-gd-anti-peeking="1"] side-navigation-v2 img[src*="googleusercontent.com"],
+        html[data-gd-anti-peeking="1"] side-navigation-v2 img[src*="ggpht.com"],
+        html[data-gd-anti-peeking="1"] side-navigation-content img[src*="googleusercontent.com"],
+        html[data-gd-anti-peeking="1"] side-navigation-content img[src*="ggpht.com"] {
+          filter: blur(8px) brightness(0.72) !important;
+        }
+      `;
     }
 
     const floatingActionBtnSelectors = [
@@ -1549,6 +2220,7 @@
       glassOn: !!prefs.glassyEffect,
       blurPx: prefs.glassBlur,
       hideUpgradeUltra: !!prefs.hideUpgradeUltra,
+      antiPeeking: !!prefs.antiPeeking,
     };
   }
 
@@ -1604,6 +2276,343 @@
   }
   window.addEventListener("message", onSubframeMessage);
 
+  function applyCustomWallpaperLayer() {
+    const existing = document.getElementById(CUSTOM_BG_LAYER_ID);
+    if (!customBgBlobUrl) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    if (!document.body) return;
+    let layer = existing;
+    if (!layer) {
+      const img = h("img", { id: "gd-custom-bg-img", alt: "", src: customBgBlobUrl });
+      const scrim = h("div", { className: "gd-custom-bg-scrim" });
+      layer = h("div", { id: CUSTOM_BG_LAYER_ID, "data-gd-ui": "1", "aria-hidden": "true" }, [img, scrim]);
+      document.body.insertBefore(layer, document.body.firstChild);
+    } else {
+      const img = layer.querySelector("img");
+      if (img && img.src !== customBgBlobUrl) img.src = customBgBlobUrl;
+    }
+  }
+
+  function setCustomBgFromBase64(base64Str, mime) {
+    if (customBgBlobUrl) {
+      try {
+        URL.revokeObjectURL(customBgBlobUrl);
+      } catch (_) {}
+      customBgBlobUrl = "";
+    }
+    if (base64Str && mime) {
+      try {
+        const bin = atob(base64Str);
+        const arr = new Uint8Array(bin.length);
+        for (let i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+        const blob = new Blob([arr], { type: mime });
+        customBgBlobUrl = URL.createObjectURL(blob);
+      } catch (_) {
+        customBgBlobUrl = "";
+      }
+    }
+    customBgLoaded = true;
+    applyThemeAndLayout();
+    if (shadowRoot) syncControlsToUI();
+  }
+
+  function loadCustomWallpaperFromBackend() {
+    const invoke = getTauriInvoke();
+    if (typeof invoke !== "function") {
+      customBgLoaded = true;
+      return;
+    }
+    invoke("load_custom_bg")
+      .then(function (res) {
+        if (res && typeof res.base64 === "string" && typeof res.mime === "string") {
+          setCustomBgFromBase64(res.base64, res.mime);
+        } else {
+          setCustomBgFromBase64("", "");
+        }
+      })
+      .catch(function () {
+        customBgLoaded = true;
+      });
+  }
+
+  function applyCustomUserCss() {
+    if (!document.documentElement) return;
+    const raw = typeof prefs.customCss === "string" ? prefs.customCss.trim() : "";
+    let style = document.getElementById(CUSTOM_CSS_STYLE_ID);
+    if (!raw) {
+      if (style && style.parentNode) style.parentNode.removeChild(style);
+      return;
+    }
+    if (!style) {
+      style = document.createElement("style");
+      style.id = CUSTOM_CSS_STYLE_ID;
+      (document.head || document.documentElement).appendChild(style);
+    }
+    style.textContent = raw;
+  }
+
+  const FIXED_SIDEBAR_NAV_LABELS = new Set([
+    "new chat",
+    "library",
+    "images",
+    "scheduled",
+    "customize",
+    "more",
+    "less",
+    "notebooks",
+    "new notebook",
+    "all notebooks",
+    "all",
+    "recent",
+    "pinned",
+    "gems",
+    "gem manager",
+    "explore gems",
+    "activity",
+    "settings",
+    "settings & help",
+    "help",
+    "privacy",
+    "extensions",
+    "theme",
+    "upgrade",
+    "search",
+    "trò chuyện mới",
+    "thư viện",
+    "hình ảnh",
+    "cài đặt",
+    "sổ tay",
+    "gần đây",
+    "đã ghim",
+    "pro",
+    "plus",
+    "ultra",
+    "advanced",
+    "free",
+  ]);
+
+  function clearAntiPeekingMarks() {
+    if (document.documentElement) {
+      document.documentElement.removeAttribute("data-gd-anti-peeking");
+    }
+    const tagged = document.querySelectorAll("[data-gd-peek-mask], [data-gd-peek-open], [data-gd-peek-avatar], [data-gd-peek-compact]");
+    for (let i = 0; i < tagged.length; i++) {
+      tagged[i].removeAttribute("data-gd-peek-mask");
+      tagged[i].removeAttribute("data-gd-peek-open");
+      tagged[i].removeAttribute("data-gd-peek-avatar");
+      tagged[i].removeAttribute("data-gd-peek-compact");
+    }
+  }
+
+  function syncAntiPeekingMarks() {
+    if (!prefs.antiPeeking) {
+      clearAntiPeekingMarks();
+    try {
+      delete window.__GEMINI_DESKTOP_HUD_BRIDGE__;
+    } catch (_) {
+      window.__GEMINI_DESKTOP_HUD_BRIDGE__ = undefined;
+    }
+      return;
+    }
+    if (document.documentElement) {
+      document.documentElement.setAttribute("data-gd-anti-peeking", "1");
+    }
+    const curPath = (location.pathname || "").replace(/\/+$/, "");
+    lastPeekUrl = curPath;
+    const isSpecificChat = /^\/(?:u\/\d+\/)?(?:app|gem|notebook|share)\/[^/]+/i.test(curPath);
+
+    function isItemCurrentlyOpen(item) {
+      if (!item) return false;
+      if (
+        item.classList.contains("selected") ||
+        item.classList.contains("active") ||
+        item.getAttribute("aria-current") === "page" ||
+        item.getAttribute("aria-selected") === "true"
+      ) {
+        return true;
+      }
+      const selectedAnc = item.closest('.selected, .active, [aria-current="page"], [aria-selected="true"]');
+      if (selectedAnc && selectedAnc !== document.body) return true;
+      if (item.querySelector && item.querySelector('.selected, [aria-current="page"]')) return true;
+      if (isSpecificChat) {
+        const link = item.tagName === "A" ? item : item.querySelector && item.querySelector("a[href]");
+        const href = (link && link.getAttribute("href")) || item.getAttribute("href") || "";
+        if (href && href.indexOf(curPath) !== -1) return true;
+      }
+      return false;
+    }
+
+    const navRoot = document.querySelector("side-navigation-v2, side-navigation-content");
+
+    // 1. Conversations (.conversation-title & /app/<id> links) strictly inside the left sidebar
+    if (navRoot) {
+      const convTitles = navRoot.querySelectorAll(".conversation-title");
+      for (let i = 0; i < convTitles.length; i++) {
+        const titleEl = convTitles[i];
+        if (titleEl.closest("main, bard-sidenav-content, mat-sidenav-content, chat-window")) continue;
+        const row = titleEl.closest('[data-test-id="conversation"], .conversation, a, [role="listitem"], li') || titleEl;
+        if (isItemCurrentlyOpen(row)) {
+          titleEl.setAttribute("data-gd-peek-open", "1");
+          titleEl.removeAttribute("data-gd-peek-mask");
+        } else {
+          titleEl.removeAttribute("data-gd-peek-open");
+          titleEl.setAttribute("data-gd-peek-mask", "1");
+        }
+      }
+
+      // 2. Sidebar chat & notebook links (covers Notebooks & layouts without .conversation-title)
+      const navLinks = navRoot.querySelectorAll(
+        'a[href*="/app/"], a[href*="/gem/"], a[href*="/notebook"], [data-test-id="conversation"], .conversation, mat-nav-list a, [role="listitem"] a, [role="listitem"] button'
+      );
+      for (let i = 0; i < navLinks.length; i++) {
+        const item = navLinks[i];
+        if (item.id === SPLIT_BTN_ID) continue;
+        if (item.closest("main, bard-sidenav-content, mat-sidenav-content, chat-window")) continue;
+        if (item.querySelector(".conversation-title")) continue;
+        const rawText = (item.textContent || "").replace(/\s+/g, " ").trim();
+        const lower = rawText.toLowerCase();
+        if (!rawText || rawText.length < 2 || FIXED_SIDEBAR_NAV_LABELS.has(lower)) continue;
+
+        const href = item.getAttribute("href") || "";
+        const isChatOrNotebook =
+          /\/(?:app|gem|notebook)\/[^/?#]+/i.test(href) ||
+          item.matches('[data-test-id="conversation"], .conversation') ||
+          !!item.closest('conversations-list, .conversations-container, [class*="notebook" i]');
+        if (!isChatOrNotebook) continue;
+
+        // Pick inner title leaf while explicitly skipping icon elements (mat-icon, svg, google-symbols)
+        let labelNode = item.querySelector(
+          '[class*="title" i]:not(mat-icon):not(.mat-icon):not(.google-symbols), [class*="name" i]:not(mat-icon):not(.mat-icon):not(.google-symbols), [class*="label" i]:not(mat-icon):not(.mat-icon):not(.google-symbols)'
+        );
+        if (!labelNode) {
+          const spans = item.querySelectorAll("span, div, p");
+          for (let sIdx = 0; sIdx < spans.length; sIdx++) {
+            const sp = spans[sIdx];
+            if (sp.matches("mat-icon, .mat-icon, .google-symbols, .material-symbols-outlined") || sp.closest("mat-icon, svg")) {
+              continue;
+            }
+            if ((sp.textContent || "").trim().length >= 2) {
+              labelNode = sp;
+              break;
+            }
+          }
+        }
+        if (!labelNode || labelNode.matches("mat-icon, .mat-icon, .google-symbols, .material-symbols-outlined, svg")) {
+          labelNode = item;
+        }
+
+        if (isItemCurrentlyOpen(item)) {
+          labelNode.setAttribute("data-gd-peek-open", "1");
+          labelNode.removeAttribute("data-gd-peek-mask");
+        } else {
+          labelNode.removeAttribute("data-gd-peek-open");
+          labelNode.setAttribute("data-gd-peek-mask", "1");
+        }
+      }
+    }
+
+    // 3. Mask user name, email & profile avatar (bottom-left sidebar profile card & top-right Google Account trigger)
+    const accountTriggers = document.querySelectorAll(
+      'a[aria-label*="Google Account" i], button[aria-label*="Google Account" i], a[aria-label*="Tài khoản Google" i], button[aria-label*="Tài khoản Google" i], a[href*="accounts.google.com"], [class*="account-button" i], [class*="profile-button" i], [data-test-id*="account" i], [data-test-id*="profile" i]'
+    );
+    for (let i = 0; i < accountTriggers.length; i++) {
+      const trig = accountTriggers[i];
+      if (trig.closest("#" + HOST_ID)) continue;
+      const imgs = trig.querySelectorAll("img");
+      for (let j = 0; j < imgs.length; j++) {
+        imgs[j].setAttribute("data-gd-peek-avatar", "1");
+      }
+      const leaves = trig.querySelectorAll("span, div, p");
+      for (let j = 0; j < leaves.length; j++) {
+        const el = leaves[j];
+        if (el.children.length > 0 || el.closest("svg")) continue;
+        const txt = (el.textContent || "").trim();
+        if (!txt || FIXED_SIDEBAR_NAV_LABELS.has(txt.toLowerCase())) continue;
+        el.setAttribute("data-gd-peek-mask", "1");
+        el.setAttribute("data-gd-peek-compact", "1");
+      }
+    }
+
+    // Bottom-left sidebar profile row (detect via user avatar img strictly inside sidebar footer)
+    const sidebarAvatars = navRoot
+      ? navRoot.querySelectorAll('img[src*="googleusercontent.com"], img[src*="ggpht.com"]')
+      : [];
+    for (let i = 0; i < sidebarAvatars.length; i++) {
+      const img = sidebarAvatars[i];
+      if (img.closest("main, chat-window, model-response, user-query")) continue;
+      img.setAttribute("data-gd-peek-avatar", "1");
+      const card = img.closest('button, a, [role="button"], .account-info, div');
+      if (card && card !== navRoot) {
+        const container = card.parentElement && card.getBoundingClientRect().width < 70 ? card.parentElement : card;
+        const leaves = container.querySelectorAll("span, div, p");
+        for (let j = 0; j < leaves.length; j++) {
+          const el = leaves[j];
+          if (el.children.length > 0 || el.closest("svg, mat-icon")) continue;
+          const txt = (el.textContent || "").trim();
+          if (!txt || FIXED_SIDEBAR_NAV_LABELS.has(txt.toLowerCase())) continue;
+          el.setAttribute("data-gd-peek-mask", "1");
+          el.setAttribute("data-gd-peek-compact", "1");
+        }
+      }
+    }
+
+    // 4. Mask any visible email address in sidebar/header chrome & greeting user name
+    const chromeText = document.querySelectorAll(
+      'side-navigation-v2 span, side-navigation-v2 div, bard-sidenav span, bard-sidenav div, header span, header div, bard-greeting span, .greeting-name, [data-test-id="greeting-name"]'
+    );
+    for (let i = 0; i < chromeText.length; i++) {
+      const el = chromeText[i];
+      if (el.children.length > 0 || el.closest("svg, #" + HOST_ID)) continue;
+      const txt = (el.textContent || "").trim();
+      if (!txt) continue;
+      if (/\S+@\S+\.\S+/.test(txt) || el.matches('.greeting-name, [data-test-id="greeting-name"]')) {
+        el.setAttribute("data-gd-peek-mask", "1");
+      }
+    }
+  }
+
+  function syncSubpageUltraPromoCards() {
+    const prev = document.querySelectorAll('[data-gd-ultra-promo="1"]');
+    if (!prefs.hideUpgradeUltra) {
+      for (let i = 0; i < prev.length; i++) {
+        prev[i].removeAttribute("data-gd-clutter-hidden");
+        prev[i].removeAttribute("data-gd-ultra-promo");
+      }
+      return;
+    }
+    const candidates = document.querySelectorAll(
+      "main a, main button, main div, main section, .remy-page a, .remy-page button, .remy-page div"
+    );
+    for (let i = 0; i < candidates.length; i++) {
+      const el = candidates[i];
+      if (el.closest("chat-window, conversation-container, bard-sidenav, #" + HOST_ID)) continue;
+      if (el.offsetWidth < 180 || el.offsetHeight < 36 || el.offsetHeight > 180) continue;
+      const txt = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (!txt || txt.length > 140) continue;
+      if (
+        txt.includes("more usage with ai ultra") ||
+        txt.includes("with google ai ultra") ||
+        txt.includes("upgrade to google ai ultra") ||
+        txt.includes("nâng cấp lên google ai ultra")
+      ) {
+        let target = el;
+        while (
+          target.parentElement &&
+          target.parentElement !== document.body &&
+          target.parentElement.offsetHeight > 0 &&
+          target.parentElement.offsetHeight <= 180 &&
+          (target.parentElement.textContent || "").replace(/\s+/g, " ").trim().toLowerCase() === txt
+        ) {
+          target = target.parentElement;
+        }
+        target.setAttribute("data-gd-ultra-promo", "1");
+        target.setAttribute("data-gd-clutter-hidden", "1");
+      }
+    }
+  }
+
   function applyThemeAndLayout() {
     if (!document.documentElement) return;
     const resolved = resolveActivePalette();
@@ -1616,8 +2625,18 @@
       (document.head || document.documentElement).appendChild(style);
     }
     style.textContent = buildInjectedCss();
+    applyCustomWallpaperLayer();
+    applyCustomUserCss();
+    syncAntiPeekingMarks();
+    syncSubpageUltraPromoCards();
     updateModalThemeVars(resolved.palette);
     broadcastThemeToSubframes();
+    if (
+      window.__GEMINI_DESKTOP_WORKSPACE__ &&
+      typeof window.__GEMINI_DESKTOP_WORKSPACE__.syncTheme === "function"
+    ) {
+      window.__GEMINI_DESKTOP_WORKSPACE__.syncTheme();
+    }
   }
 
   function applyAntiLag() {
@@ -1667,6 +2686,17 @@
         extWatermarkCleanPreview: prefs.extWatermarkCleanPreview,
       });
     }
+    if (
+      window.__GEMINI_DESKTOP_WORKSPACE__ &&
+      typeof window.__GEMINI_DESKTOP_WORKSPACE__.updateConfig === "function"
+    ) {
+      window.__GEMINI_DESKTOP_WORKSPACE__.updateConfig({
+        extFolders: prefs.extFolders,
+        extHideFolderedChats: prefs.extHideFolderedChats,
+        extPromptLibrary: prefs.extPromptLibrary,
+        antiPeeking: prefs.antiPeeking,
+      });
+    }
   }
 
   function applyAll() {
@@ -1679,6 +2709,12 @@
   const THEME_KEYS = new Set([
     "theme",
     "customBg",
+    "customSurface",
+    "customAccent",
+    "savedThemes",
+    "bgImageDim",
+    "bgImageBlur",
+    "customCss",
     "glassyEffect",
     "glassBlur",
     "chatWidth",
@@ -1686,9 +2722,11 @@
     "fontSize",
     "fontFamily",
     "hideUpgradeUltra",
+    "antiPeeking",
   ]);
   const ANTILAG_KEYS = new Set(["focusMode", "keepLastTurns", "reducedMotionStreaming"]);
   const TELEMETRY_KEYS = new Set([
+    "antiPeeking",
     "blockClearcutLogs",
     "blockGen204Pings",
     "blockAnalyticsAds",
@@ -1701,6 +2739,10 @@
     "hideHelpMenu",
   ]);
   const EXTENSION_KEYS = new Set([
+    "extFolders",
+    "extHideFolderedChats",
+    "extPromptLibrary",
+    "antiPeeking",
     "extWatermarkRemover",
     "extWatermarkCleanDownload",
     "extWatermarkCleanCopy",
@@ -2124,26 +3166,26 @@
         }
       }
 
-      // Inject standalone "Telemetry" item under Data & privacy (or after Extensions/Theme)
+      // Inject standalone "Privacy" item under Data & privacy (or after Extensions/Theme)
       if (themeBtn && !panel.querySelector("#" + TELEMETRY_MENU_ID)) {
         const anchor = dataPrivacyAnchor || themeBtn;
         const parent = anchor.parentElement;
         if (parent) {
-          const telemetryItem = createCustomSettingsMenuItem(anchor, {
+          const privacyItem = createCustomSettingsMenuItem(anchor, {
             id: TELEMETRY_MENU_ID,
-            label: "Telemetry",
+            label: "Privacy",
             shortcut: "Ctrl+.",
             iconFactory: createShieldIconSvg,
             modalKind: "telemetry",
           });
           if (dataPrivacyAnchor) {
-            parent.insertBefore(telemetryItem, dataPrivacyAnchor);
+            parent.insertBefore(privacyItem, dataPrivacyAnchor);
           } else {
             const afterNode = panel.querySelector("#" + EXTENSIONS_MENU_ID) || themeBtn;
             if (afterNode.nextSibling) {
-              parent.insertBefore(telemetryItem, afterNode.nextSibling);
+              parent.insertBefore(privacyItem, afterNode.nextSibling);
             } else {
-              parent.appendChild(telemetryItem);
+              parent.appendChild(privacyItem);
             }
           }
         }
@@ -2151,7 +3193,6 @@
     }
   }
 
-  const RELOAD_BTN_ID = "gd-sidebar-reload-btn";
   const SPLIT_BTN_ID = "gd-sidebar-split-btn";
   const SPLIT_HANDLE_ID = "gd-split-grab-handle";
   const SPLIT_OVERLAY_ID = "gd-split-drag-overlay";
@@ -2586,6 +3627,13 @@
 
   function syncSplitButtonState(open, ratio) {
     splitViewOpen = !!open;
+    if (document.documentElement) {
+      if (splitViewOpen) {
+        document.documentElement.setAttribute("data-gd-split-open", "1");
+      } else {
+        document.documentElement.removeAttribute("data-gd-split-open");
+      }
+    }
     if (typeof ratio === "number" && isFinite(ratio)) {
       splitViewRatio = clampSplitRatio(ratio);
     }
@@ -2597,45 +3645,10 @@
         : "Split View: 2 chats side-by-side (Ctrl+\\)";
     }
     syncSplitGrabHandle();
-  }
-
-  function createReloadButton() {
-    const svgNS = "http://www.w3.org/2000/svg";
-    const svg = document.createElementNS(svgNS, "svg");
-    svg.setAttribute("width", "16");
-    svg.setAttribute("height", "16");
-    svg.setAttribute("viewBox", "0 0 24 24");
-    svg.setAttribute("fill", "none");
-    svg.setAttribute("stroke", "currentColor");
-    svg.setAttribute("stroke-width", "1.75");
-    svg.setAttribute("stroke-linecap", "round");
-    svg.setAttribute("stroke-linejoin", "round");
-
-    const path = document.createElementNS(svgNS, "path");
-    path.setAttribute("d", "M21 12a9 9 0 1 1-2.64-6.36L21 8");
-    const poly = document.createElementNS(svgNS, "polyline");
-    poly.setAttribute("points", "21 3 21 8 16 8");
-
-    svg.appendChild(path);
-    svg.appendChild(poly);
-
-    const btn = h(
-      "button",
-      {
-        id: RELOAD_BTN_ID,
-        type: "button",
-        title: "Reload Gemini (Ctrl+R)",
-        "aria-label": "Reload Gemini",
-        "data-gd-ui": "1",
-        onClick: function (ev) {
-          ev.preventDefault();
-          ev.stopPropagation();
-          window.location.reload();
-        },
-      },
-      [svg]
-    );
-    return btn;
+    const searchBtn = findSidebarSearchButton();
+    if (searchBtn) {
+      syncSidebarButtonSizes(searchBtn, document.getElementById(SPLIT_BTN_ID));
+    }
   }
 
   function findSidebarSearchButton() {
@@ -2645,7 +3658,7 @@
     const buttons = nav.querySelectorAll("button, a[role='button']");
     for (let i = 0; i < buttons.length; i++) {
       const b = buttons[i];
-      if (b.id === RELOAD_BTN_ID || b.id === SPLIT_BTN_ID) continue;
+      if (b.id === SPLIT_BTN_ID) continue;
       const aria = (b.getAttribute("aria-label") || b.getAttribute("mattooltip") || "").toLowerCase();
       if (
         aria.includes("search") ||
@@ -2662,8 +3675,85 @@
     return null;
   }
 
-  function syncSidebarButtonSizes(searchBtn, splitBtn, reloadBtn) {
+  function tagSidebarHeaderForSplit(searchBtn, splitBtn) {
     if (!searchBtn) return;
+    const anchor = searchBtn.closest("gem-icon-button, search-nav-button") || searchBtn;
+    const parent = anchor.parentElement;
+    if (!parent) return;
+
+    // Tag native Search & Collapse/Close buttons in the same sidebar top row so Split View aligns all 3 evenly
+    const headerRow =
+      parent.closest("header, .top-section, .side-nav-header, .header-container, .top-bar") ||
+      (parent.parentElement && parent.parentElement.getBoundingClientRect().height <= 80
+        ? parent.parentElement
+        : parent);
+
+    // Clear any stale split attributes (including leftover tags from older F9 sessions)
+    headerRow
+      .querySelectorAll(
+        "[data-gd-nav-icon-btn], [data-gd-split-brand], [data-gd-split-brand-compact], [data-gd-split-hide-wordmark]"
+      )
+      .forEach(function (el) {
+        el.removeAttribute("data-gd-nav-icon-btn");
+        el.removeAttribute("data-gd-split-brand");
+        el.removeAttribute("data-gd-split-brand-compact");
+        el.removeAttribute("data-gd-split-hide-wordmark");
+      });
+
+    // Tag ONLY visible right-side action buttons (Search + Close/Collapse), never hidden rail/logo buttons
+    const rowButtons = headerRow.querySelectorAll("button");
+    for (let i = 0; i < rowButtons.length; i++) {
+      const b = rowButtons[i];
+      if (b.id === SPLIT_BTN_ID) continue;
+      if (b !== searchBtn) {
+        if (window.getComputedStyle(b).display === "none") continue;
+        const r = b.getBoundingClientRect();
+        if (r.width === 0 || r.height === 0 || r.left < 96) continue;
+        if (b.querySelector("linearGradient, radialGradient")) continue;
+        const txt = (
+          (b.textContent || "") +
+          " " +
+          (b.getAttribute("aria-label") || "")
+        )
+          .replace(/\s+/g, " ")
+          .trim()
+          .toLowerCase();
+        if (txt.includes("gemini") || b.closest("[class*='logo'], bard-logo")) continue;
+      }
+      b.setAttribute("data-gd-nav-icon-btn", "1");
+    }
+
+    // If parent holds only the icon action group (not the logo), tag it for uniform flex gap;
+    // otherwise tag the shared header row and push the 3-button cluster cleanly to the right.
+    const parentText = (parent.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!parentText.includes("gemini")) {
+      parent.setAttribute("data-gd-split-nav-group", "1");
+      if (splitBtn) splitBtn.removeAttribute("data-gd-push-right");
+    } else {
+      parent.setAttribute("data-gd-split-header-row", "1");
+      if (splitBtn) splitBtn.setAttribute("data-gd-push-right", "1");
+    }
+  }
+
+  function syncSidebarButtonSizes(searchBtn, splitBtn) {
+    if (!searchBtn) return;
+    tagSidebarHeaderForSplit(searchBtn, splitBtn);
+    if (!splitBtn) return;
+
+    if (splitViewOpen) {
+      splitBtn.style.width = "34px";
+      splitBtn.style.height = "34px";
+      splitBtn.style.minWidth = "34px";
+      splitBtn.style.marginRight = "0";
+      splitBtn.style.marginLeft = "";
+      const svg = splitBtn.querySelector("svg");
+      if (svg) {
+        svg.setAttribute("width", "18");
+        svg.setAttribute("height", "18");
+      }
+      return;
+    }
+
     const sr = searchBtn.getBoundingClientRect();
     let measured = sr.width;
     if (!(measured >= 24 && measured <= 56)) {
@@ -2674,42 +3764,33 @@
     const btnPx = Math.min(rawSize, 40);
     const iconPx = Math.max(16, Math.min(22, Math.round(btnPx * 0.54)));
 
-    [splitBtn, reloadBtn].forEach(function (btn) {
-      if (!btn) return;
-      btn.style.width = btnPx + "px";
-      btn.style.height = btnPx + "px";
-      btn.style.minWidth = btnPx + "px";
-      const svg = btn.querySelector("svg");
-      if (svg) {
-        svg.setAttribute("width", String(iconPx));
-        svg.setAttribute("height", String(iconPx));
-      }
-    });
-    if (splitBtn) {
-      splitBtn.style.marginLeft = splitBtn.previousElementSibling ? "6px" : "";
+    splitBtn.style.width = btnPx + "px";
+    splitBtn.style.height = btnPx + "px";
+    splitBtn.style.minWidth = btnPx + "px";
+    splitBtn.style.marginRight = "2px";
+    splitBtn.style.marginLeft = splitBtn.previousElementSibling ? "6px" : "";
+    const svg = splitBtn.querySelector("svg");
+    if (svg) {
+      svg.setAttribute("width", String(iconPx));
+      svg.setAttribute("height", String(iconPx));
     }
   }
 
-  function ensureSidebarReloadButton() {
-    const existingReload = document.getElementById(RELOAD_BTN_ID);
+  function ensureSidebarSplitButton() {
     const existingSplit = document.getElementById(SPLIT_BTN_ID);
     const searchBtn = findSidebarSearchButton();
     if (!searchBtn) return;
 
-    // Insert Split View + Reload buttons right next to the Search button's wrapper
+    // Insert Split View button right next to the Search button's wrapper (Ctrl+R handles reload)
     const anchor = searchBtn.closest("gem-icon-button, search-nav-button") || searchBtn;
     const parent = anchor.parentElement;
     if (!parent) return;
 
     const splitBtn = existingSplit || createSplitButton();
-    const reloadBtn = existingReload || createReloadButton();
     if (!existingSplit || existingSplit.parentElement !== parent) {
-      parent.insertBefore(splitBtn, existingReload && existingReload.parentElement === parent ? existingReload : anchor);
+      parent.insertBefore(splitBtn, anchor);
     }
-    if (!existingReload || existingReload.parentElement !== parent) {
-      parent.insertBefore(reloadBtn, anchor);
-    }
-    syncSidebarButtonSizes(searchBtn, splitBtn, reloadBtn);
+    syncSidebarButtonSizes(searchBtn, splitBtn);
     syncSplitButtonState(splitViewOpen, splitViewRatio);
   }
 
@@ -2720,11 +3801,7 @@
       sidebarResizeTimer = 0;
       const searchBtn = findSidebarSearchButton();
       if (searchBtn) {
-        syncSidebarButtonSizes(
-          searchBtn,
-          document.getElementById(SPLIT_BTN_ID),
-          document.getElementById(RELOAD_BTN_ID)
-        );
+        syncSidebarButtonSizes(searchBtn, document.getElementById(SPLIT_BTN_ID));
       }
     }, 120);
   }
@@ -3004,7 +4081,6 @@
         // Skip high-frequency chat streaming & our own UI mutations
         if (
           t.id === HOST_ID ||
-          t.id === RELOAD_BTN_ID ||
           t.id === SPLIT_BTN_ID ||
           t.id === SNACKBAR_FILES_BTN_ID ||
           (t.closest && t.closest("conversation-container, infinite-scroller, #" + HOST_ID))
@@ -3034,9 +4110,12 @@
         }
       }
 
-      // Inject Settings menu items synchronously in the microtask before first paint (zero pop-in delay)
+      // Run Settings menu injection & Anti-Peeking synchronously in the microtask before first paint (zero pop-in/flash)
       if (instantOverlay) {
         enhanceSettingsMenu();
+      }
+      if (prefs.antiPeeking && sawShell) {
+        syncAntiPeekingMarks();
       }
 
       if (!sawOverlay && !sawShell) return;
@@ -3050,7 +4129,13 @@
 
           if (checkOverlay) enhanceSettingsMenu();
           if (checkShell) {
-            ensureSidebarReloadButton();
+            ensureSidebarSplitButton();
+          }
+          if (checkShell || checkOverlay) {
+            syncSubpageUltraPromoCards();
+          }
+          if (prefs.antiPeeking && (checkShell || location.pathname !== lastPeekUrl)) {
+            syncAntiPeekingMarks();
           }
           if (checkOverlay || Date.now() <= downloadToastWatchUntil) {
             enhanceDownloadSnackbars();
@@ -3223,6 +4308,7 @@
       }
 
       .gd-theme-card {
+        position: relative;
         appearance: none;
         display: flex;
         flex-direction: column;
@@ -3249,6 +4335,199 @@
         color: var(--m-accent-on);
       }
 
+      .gd-theme-card-del {
+        position: absolute;
+        top: 6px;
+        right: 6px;
+        width: 18px;
+        height: 18px;
+        border-radius: 50%;
+        border: none;
+        background: rgba(128, 128, 128, 0.24);
+        color: var(--m-text);
+        font-size: 12px;
+        line-height: 18px;
+        text-align: center;
+        padding: 0;
+        cursor: pointer;
+        opacity: 0.72;
+      }
+
+      .gd-theme-card-del:hover {
+        opacity: 1;
+        background: rgba(239, 68, 68, 0.35);
+      }
+
+      .gd-carousel-pager {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        gap: 14px;
+        margin-top: 10px;
+      }
+
+      .gd-pager-arrow {
+        appearance: none;
+        width: 28px;
+        height: 28px;
+        border-radius: 9999px;
+        border: 1px solid var(--m-border);
+        background: var(--m-card);
+        color: var(--m-muted);
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        padding: 0;
+        transition: border-color 120ms ease, color 120ms ease, background 120ms ease, transform 100ms ease;
+      }
+
+      .gd-pager-arrow:hover {
+        border-color: var(--m-accent);
+        color: var(--m-text);
+        background: var(--m-hover);
+      }
+
+      .gd-pager-arrow:active {
+        transform: scale(0.92);
+      }
+
+      .gd-pager-dots {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .gd-pager-dot {
+        appearance: none;
+        width: 8px;
+        height: 8px;
+        border-radius: 9999px;
+        border: none;
+        padding: 0;
+        background: var(--m-track);
+        cursor: pointer;
+        transition: width 160ms ease, background-color 160ms ease;
+      }
+
+      .gd-pager-dot.active {
+        width: 22px;
+        background: var(--m-accent);
+      }
+
+      .gd-adv-toggle {
+        appearance: none;
+        width: 100%;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        padding: 12px 14px;
+        border-radius: 14px;
+        border: 1px solid var(--m-border);
+        background: var(--m-card);
+        color: var(--m-text);
+        font-family: inherit;
+        font-size: 13.5px;
+        font-weight: 500;
+        cursor: pointer;
+        transition: border-color 120ms ease, background 120ms ease;
+      }
+
+      .gd-adv-toggle:hover {
+        border-color: var(--m-muted);
+      }
+
+      .gd-adv-chev {
+        font-size: 11px;
+        color: var(--m-muted);
+        transition: transform 150ms ease;
+      }
+
+      .gd-adv-toggle[aria-expanded="true"] .gd-adv-chev {
+        transform: rotate(90deg);
+      }
+
+      .gd-adv-body {
+        margin-top: 10px;
+        display: none;
+      }
+
+      .gd-adv-body.open {
+        display: block;
+      }
+
+      .gd-adv-sublabel {
+        font-size: 12px;
+        font-weight: 500;
+        color: var(--m-muted);
+        margin-bottom: 8px;
+      }
+
+      .gd-color-triplet {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+      }
+
+      .gd-color-field {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 10px;
+        flex-wrap: wrap;
+      }
+
+      .gd-color-field-label {
+        font-size: 13px;
+        color: var(--m-text);
+        min-width: 96px;
+      }
+
+      .gd-color-field-controls {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .gd-save-theme-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 10px;
+      }
+
+      .gd-save-theme-row .gd-text-input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .gd-css-textarea {
+        width: 100%;
+        min-height: 108px;
+        resize: vertical;
+        padding: 10px 12px;
+        border-radius: 12px;
+        border: 1px solid var(--m-border);
+        background: var(--m-input);
+        color: var(--m-text);
+        font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+        font-size: 12px;
+        line-height: 1.45;
+        outline: none;
+      }
+
+      .gd-css-textarea:focus {
+        border-color: var(--m-accent);
+      }
+
+      .gd-btn-row {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        margin-top: 8px;
+        flex-wrap: wrap;
+      }
+
       .gd-swatches {
         display: flex;
         gap: 5px;
@@ -3264,6 +4543,10 @@
       .gd-theme-name {
         font-size: 13px;
         font-weight: 500;
+        max-width: 100%;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
       }
 
       /* Custom Background Picker Row */
@@ -3598,7 +4881,130 @@
 
     const styleEl = h("style", { text: getModalStyles() });
 
-    // --- Section 1: Theme (Default System/Light/Dark + Color Themes) ---
+    // --- Section 1: Theme (Default System/Light/Dark + 3-Page Carousel + Saved Custom Themes) ---
+    function createTriangleSvg(dir) {
+      const svgNS = "http://www.w3.org/2000/svg";
+      const svg = document.createElementNS(svgNS, "svg");
+      svg.setAttribute("width", "12");
+      svg.setAttribute("height", "12");
+      svg.setAttribute("viewBox", "0 0 12 12");
+      svg.setAttribute("fill", "currentColor");
+      const poly = document.createElementNS(svgNS, "polygon");
+      poly.setAttribute("points", dir === "left" ? "8.5,2 3,6 8.5,10" : "3.5,2 9,6 3.5,10");
+      svg.appendChild(poly);
+      return svg;
+    }
+
+    function getAllCarouselThemes() {
+      const items = BUILTIN_PRESET_KEYS.map(function (key) {
+        const p = COLOR_PRESETS[key];
+        return { key: key, name: p.name, swatches: p.swatches, isCustom: false };
+      });
+      const saved = Array.isArray(prefs.savedThemes) ? prefs.savedThemes : [];
+      for (let i = 0; i < saved.length; i++) {
+        const s = saved[i];
+        const derived = derivePaletteFromColors(s.bg, s.surface, s.accent, GEMINI_DARK);
+        items.push({
+          key: s.id,
+          name: s.name,
+          swatches: [derived.bg, derived.surfaceLow, derived.accent],
+          isCustom: true,
+        });
+      }
+      return items;
+    }
+
+    function getCarouselPageForTheme(themeKey) {
+      const items = getAllCarouselThemes();
+      for (let i = 0; i < items.length; i++) {
+        if (items[i].key === themeKey) return Math.floor(i / THEMES_PER_PAGE);
+      }
+      return 0;
+    }
+
+    function renderThemeCarousel() {
+      if (!refs.presetGrid || !refs.pagerDots) return;
+      const items = getAllCarouselThemes();
+      const totalPages = Math.max(1, Math.ceil(items.length / THEMES_PER_PAGE));
+      if (themeCarouselPage >= totalPages) themeCarouselPage = totalPages - 1;
+      if (themeCarouselPage < 0) themeCarouselPage = 0;
+
+      while (refs.presetGrid.firstChild) refs.presetGrid.removeChild(refs.presetGrid.firstChild);
+      refs.presetCards = {};
+
+      const start = themeCarouselPage * THEMES_PER_PAGE;
+      const slice = items.slice(start, start + THEMES_PER_PAGE);
+      const hasColorOverride =
+        isHexColor(prefs.customBg) || isHexColor(prefs.customSurface) || isHexColor(prefs.customAccent);
+
+      for (let i = 0; i < slice.length; i++) {
+        const entry = slice[i];
+        const cardChildren = [
+          h(
+            "div",
+            { className: "gd-swatches" },
+            entry.swatches.map(function (hex) {
+              return h("span", { className: "gd-swatch", style: { backgroundColor: hex } });
+            })
+          ),
+          h("div", { className: "gd-theme-name", text: entry.name }),
+        ];
+
+        if (entry.isCustom) {
+          cardChildren.push(
+            h("button", {
+              type: "button",
+              className: "gd-theme-card-del",
+              title: "Delete saved theme",
+              "aria-label": "Delete " + entry.name,
+              text: "×",
+              onClick: function (ev) {
+                ev.preventDefault();
+                ev.stopPropagation();
+                const remaining = (prefs.savedThemes || []).filter(function (t) {
+                  return t.id !== entry.key;
+                });
+                const nextTheme = prefs.theme === entry.key ? "dark" : prefs.theme;
+                updatePref({ savedThemes: remaining, theme: nextTheme });
+                syncControlsToUI();
+              },
+            })
+          );
+        }
+
+        const card = h(
+          "button",
+          {
+            type: "button",
+            className: "gd-theme-card" + (prefs.theme === entry.key && !hasColorOverride ? " active" : ""),
+            onClick: function () {
+              updatePref({ theme: entry.key, customBg: "", customSurface: "", customAccent: "" });
+              syncControlsToUI();
+            },
+          },
+          cardChildren
+        );
+        refs.presetCards[entry.key] = card;
+        refs.presetGrid.appendChild(card);
+      }
+
+      while (refs.pagerDots.firstChild) refs.pagerDots.removeChild(refs.pagerDots.firstChild);
+      for (let pIdx = 0; pIdx < totalPages; pIdx++) {
+        const idx = pIdx;
+        const dot = h("button", {
+          type: "button",
+          className: "gd-pager-dot" + (idx === themeCarouselPage ? " active" : ""),
+          title: "Theme page " + (idx + 1) + " of " + totalPages,
+          "aria-label": "Theme page " + (idx + 1),
+          onClick: function () {
+            themeCarouselPage = idx;
+            renderThemeCarousel();
+          },
+        });
+        refs.pagerDots.appendChild(dot);
+      }
+    }
+
     const defaultModes = [
       { key: "system", label: "System" },
       { key: "light", label: "Light" },
@@ -3614,7 +5020,7 @@
           className: "gd-seg-btn",
           text: m.label,
           onClick: function () {
-            updatePref({ theme: m.key, customBg: "" });
+            updatePref({ theme: m.key, customBg: "", customSurface: "", customAccent: "" });
             syncControlsToUI();
           },
         });
@@ -3623,41 +5029,56 @@
       })
     );
 
-    const presetGrid = h(
-      "div",
-      { className: "gd-theme-grid" },
-      Object.keys(COLOR_PRESETS).map(function (key) {
-        const p = COLOR_PRESETS[key];
-        const card = h(
-          "button",
-          {
-            type: "button",
-            className: "gd-theme-card",
-            onClick: function () {
-              updatePref({ theme: key, customBg: "" });
-              syncControlsToUI();
-            },
-          },
-          [
-            h(
-              "div",
-              { className: "gd-swatches" },
-              p.swatches.map(function (hex) {
-                return h("span", { className: "gd-swatch", style: { backgroundColor: hex } });
-              })
-            ),
-            h("div", { className: "gd-theme-name", text: p.name }),
-          ]
-        );
-        refs.presetCards[key] = card;
-        return card;
-      })
+    refs.presetGrid = h("div", { className: "gd-theme-grid" });
+    refs.pagerDots = h("div", { className: "gd-pager-dots" });
+
+    const pagerPrevBtn = h(
+      "button",
+      {
+        type: "button",
+        className: "gd-pager-arrow",
+        title: "Previous themes",
+        "aria-label": "Previous themes",
+        onClick: function () {
+          const total = Math.max(1, Math.ceil(getAllCarouselThemes().length / THEMES_PER_PAGE));
+          themeCarouselPage = (themeCarouselPage - 1 + total) % total;
+          renderThemeCarousel();
+        },
+      },
+      [createTriangleSvg("left")]
     );
+
+    const pagerNextBtn = h(
+      "button",
+      {
+        type: "button",
+        className: "gd-pager-arrow",
+        title: "Next themes",
+        "aria-label": "Next themes",
+        onClick: function () {
+          const total = Math.max(1, Math.ceil(getAllCarouselThemes().length / THEMES_PER_PAGE));
+          themeCarouselPage = (themeCarouselPage + 1) % total;
+          renderThemeCarousel();
+        },
+      },
+      [createTriangleSvg("right")]
+    );
+
+    const carouselPager = h("div", { className: "gd-carousel-pager" }, [
+      pagerPrevBtn,
+      refs.pagerDots,
+      pagerNextBtn,
+    ]);
+
+    refs.renderThemeCarousel = renderThemeCarousel;
+    refs.getCarouselPageForTheme = getCarouselPageForTheme;
+    renderThemeCarousel();
 
     const secTheme = h("div", { className: "gd-section" }, [
       h("div", { className: "gd-section-label", text: "Theme (Gemini Default & Presets)" }),
       segRow,
-      presetGrid,
+      refs.presetGrid,
+      carouselPager,
     ]);
 
     // --- Section 2: Custom Background Color ---
@@ -4197,6 +5618,401 @@
       ]),
     ]);
 
+    // --- Section 6: Collapsible Advanced (3-Color Custom Theme Saver, Wallpaper & Custom CSS) ---
+    refs.advBgPicker = h("input", {
+      type: "color",
+      className: "gd-color-input",
+      title: "Pick custom background color",
+      onInput: function () {
+        updatePref({ customBg: refs.advBgPicker.value });
+        syncControlsToUI();
+      },
+    });
+    refs.advBgHex = h("input", {
+      type: "text",
+      className: "gd-hex-input",
+      placeholder: "#131314",
+      maxlength: "7",
+      onInput: function () {
+        const v = refs.advBgHex.value.trim();
+        if (isHexColor(v)) {
+          updatePref({ customBg: v });
+          syncControlsToUI();
+        }
+      },
+    });
+    const advBgAutoBtn = h("button", {
+      type: "button",
+      className: "gd-chip",
+      text: "Auto",
+      onClick: function () {
+        updatePref({ customBg: "" });
+        syncControlsToUI();
+      },
+    });
+
+    refs.advSurfPicker = h("input", {
+      type: "color",
+      className: "gd-color-input",
+      title: "Pick custom surface / card color",
+      onInput: function () {
+        updatePref({ customSurface: refs.advSurfPicker.value });
+        syncControlsToUI();
+      },
+    });
+    refs.advSurfHex = h("input", {
+      type: "text",
+      className: "gd-hex-input",
+      placeholder: "#1e1f20",
+      maxlength: "7",
+      onInput: function () {
+        const v = refs.advSurfHex.value.trim();
+        if (isHexColor(v)) {
+          updatePref({ customSurface: v });
+          syncControlsToUI();
+        }
+      },
+    });
+    const advSurfAutoBtn = h("button", {
+      type: "button",
+      className: "gd-chip",
+      text: "Auto",
+      onClick: function () {
+        updatePref({ customSurface: "" });
+        syncControlsToUI();
+      },
+    });
+
+    refs.advAccentPicker = h("input", {
+      type: "color",
+      className: "gd-color-input",
+      title: "Pick custom accent color",
+      onInput: function () {
+        updatePref({ customAccent: refs.advAccentPicker.value });
+        syncControlsToUI();
+      },
+    });
+    refs.advAccentHex = h("input", {
+      type: "text",
+      className: "gd-hex-input",
+      placeholder: "#a8c7fa",
+      maxlength: "7",
+      onInput: function () {
+        const v = refs.advAccentHex.value.trim();
+        if (isHexColor(v)) {
+          updatePref({ customAccent: v });
+          syncControlsToUI();
+        }
+      },
+    });
+    const advAccentAutoBtn = h("button", {
+      type: "button",
+      className: "gd-chip",
+      text: "Auto",
+      onClick: function () {
+        updatePref({ customAccent: "" });
+        syncControlsToUI();
+      },
+    });
+
+    refs.saveThemeNameInput = h("input", {
+      type: "text",
+      className: "gd-text-input",
+      placeholder: "Custom theme name (e.g. Emerald Gold)",
+      maxlength: "26",
+    });
+    refs.saveThemeStatus = h("span", {
+      className: "gd-row-sub",
+      style: { display: "block", marginTop: "6px" },
+      text: "Saved themes appear in the Theme carousel above (up to 12).",
+    });
+
+    const saveThemeBtn = h("button", {
+      type: "button",
+      className: "gd-chip active",
+      text: "Save theme",
+      onClick: function () {
+        const name = (refs.saveThemeNameInput.value || "").replace(/\s+/g, " ").trim().slice(0, 26);
+        if (!name) {
+          refs.saveThemeStatus.textContent = "Enter a name for your custom theme first.";
+          refs.saveThemeNameInput.focus();
+          return;
+        }
+        const cur = resolveActivePalette().palette;
+        const bgHex = isHexColor(prefs.customBg) ? prefs.customBg : cur.bg;
+        const surfHex = isHexColor(prefs.customSurface) ? prefs.customSurface : cur.surfaceLow;
+        const accHex = isHexColor(prefs.customAccent) ? prefs.customAccent : cur.accent;
+        const list = Array.isArray(prefs.savedThemes) ? prefs.savedThemes.slice() : [];
+        const existingIdx = list.findIndex(function (t) {
+          return t.name.toLowerCase() === name.toLowerCase();
+        });
+        let id = "";
+        if (existingIdx >= 0) {
+          id = list[existingIdx].id;
+          list[existingIdx] = { id: id, name: name, bg: bgHex, surface: surfHex, accent: accHex };
+        } else {
+          if (list.length >= MAX_SAVED_THEMES) {
+            refs.saveThemeStatus.textContent =
+              "Limit reached (" + MAX_SAVED_THEMES + " saved themes). Delete one on the carousel first.";
+            return;
+          }
+          id = "custom_" + Date.now().toString(36);
+          list.push({ id: id, name: name, bg: bgHex, surface: surfHex, accent: accHex });
+        }
+        refs.saveThemeNameInput.value = "";
+        updatePref({
+          savedThemes: list,
+          theme: id,
+          customBg: "",
+          customSurface: "",
+          customAccent: "",
+        });
+        themeCarouselPage = getCarouselPageForTheme(id);
+        refs.saveThemeStatus.textContent = 'Saved "' + name + '" to your Theme carousel.';
+        syncControlsToUI();
+      },
+    });
+
+    // Local Custom Background Wallpaper
+    refs.wallpaperStatus = h("span", {
+      className: "gd-row-sub",
+      text: "Use any local image as app background (auto-optimized to 1920px)",
+    });
+
+    function processAndSaveWallpaperFile(file) {
+      if (!file) return;
+      refs.wallpaperStatus.textContent = "Optimizing " + file.name + "...";
+      const objUrl = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function () {
+        try {
+          const maxDim = 1920;
+          let w = img.naturalWidth || img.width;
+          let hPx = img.naturalHeight || img.height;
+          if (w > maxDim || hPx > maxDim) {
+            const scale = maxDim / Math.max(w, hPx);
+            w = Math.max(1, Math.round(w * scale));
+            hPx = Math.max(1, Math.round(hPx * scale));
+          }
+          const canvas = document.createElement("canvas");
+          canvas.width = w;
+          canvas.height = hPx;
+          const ctx = canvas.getContext("2d");
+          ctx.drawImage(img, 0, 0, w, hPx);
+          URL.revokeObjectURL(objUrl);
+
+          const outMime = "image/jpeg";
+          const dataUrl = canvas.toDataURL(outMime, 0.86);
+          const base64 = dataUrl.split(",")[1] || "";
+          if (!base64) {
+            refs.wallpaperStatus.textContent = "Failed to encode wallpaper image.";
+            return;
+          }
+          const invoke = getTauriInvoke();
+          if (typeof invoke === "function") {
+            invoke("save_custom_bg", { dataBase64: base64, mime: outMime })
+              .then(function () {
+                setCustomBgFromBase64(base64, outMime);
+                refs.wallpaperStatus.textContent = "Wallpaper active (" + w + "x" + hPx + ")";
+              })
+              .catch(function (err) {
+                refs.wallpaperStatus.textContent = "Failed to save wallpaper: " + String(err || "");
+              });
+          } else {
+            setCustomBgFromBase64(base64, outMime);
+          }
+        } catch (err) {
+          URL.revokeObjectURL(objUrl);
+          refs.wallpaperStatus.textContent =
+            "Wallpaper error: " + (err && err.message ? err.message : "cannot read image");
+        }
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(objUrl);
+        refs.wallpaperStatus.textContent = "Unsupported or corrupted image file.";
+      };
+      img.src = objUrl;
+    }
+
+    const wallpaperInput = h("input", {
+      type: "file",
+      accept: "image/png,image/jpeg,image/webp",
+      style: { display: "none" },
+      onChange: function () {
+        const f = wallpaperInput.files && wallpaperInput.files[0];
+        wallpaperInput.value = "";
+        if (f) processAndSaveWallpaperFile(f);
+      },
+    });
+
+    const wallpaperChooseBtn = h("button", {
+      type: "button",
+      className: "gd-chip",
+      text: "Choose image...",
+      onClick: function () {
+        wallpaperInput.click();
+      },
+    });
+
+    refs.wallpaperClearBtn = h("button", {
+      type: "button",
+      className: "gd-chip",
+      text: "Remove",
+      onClick: function () {
+        const invoke = getTauriInvoke();
+        if (typeof invoke === "function") {
+          invoke("clear_custom_bg").catch(function () {});
+        }
+        setCustomBgFromBase64("", "");
+        refs.wallpaperStatus.textContent = "Wallpaper removed";
+      },
+    });
+
+    refs.bgDimPill = h("span", { className: "gd-value-pill", text: "48%" });
+    refs.bgDimSlider = h("input", {
+      type: "range",
+      className: "gd-slider",
+      min: "0",
+      max: "85",
+      step: "1",
+      onInput: function () {
+        updatePref({ bgImageDim: Number(refs.bgDimSlider.value) });
+        syncControlsToUI();
+      },
+    });
+
+    refs.bgBlurPill = h("span", { className: "gd-value-pill", text: "2px" });
+    refs.bgBlurSlider = h("input", {
+      type: "range",
+      className: "gd-slider",
+      min: "0",
+      max: "20",
+      step: "1",
+      onInput: function () {
+        updatePref({ bgImageBlur: Number(refs.bgBlurSlider.value) });
+        syncControlsToUI();
+      },
+    });
+
+    refs.wallpaperSlidersWrap = h("div", { style: { display: "none", marginTop: "10px" } }, [
+      h("div", { className: "gd-row" }, [
+        h("span", { className: "gd-row-sub", text: "Wallpaper dimmer (readability)" }),
+        refs.bgDimPill,
+      ]),
+      h("div", { className: "gd-slider-wrap" }, [refs.bgDimSlider]),
+      h("div", { className: "gd-row", style: { marginTop: "8px" } }, [
+        h("span", { className: "gd-row-sub", text: "Wallpaper blur" }),
+        refs.bgBlurPill,
+      ]),
+      h("div", { className: "gd-slider-wrap" }, [refs.bgBlurSlider]),
+    ]);
+
+    // Custom CSS Injection
+    refs.customCssInput = h("textarea", {
+      className: "gd-css-textarea",
+      placeholder: "/* Optional CSS overrides for gemini.google.com */\n/* Safe: this Theme dialog uses isolated Shadow DOM */",
+      spellcheck: "false",
+    });
+    refs.customCssStatus = h("span", {
+      className: "gd-row-sub",
+      text: "Shadow DOM dialog stays unaffected if custom CSS breaks layout.",
+    });
+
+    const applyCssBtn = h("button", {
+      type: "button",
+      className: "gd-chip active",
+      text: "Apply CSS",
+      onClick: function () {
+        updatePref({ customCss: refs.customCssInput.value || "" });
+        refs.customCssStatus.textContent = prefs.customCss.trim()
+          ? "Custom CSS applied (" + prefs.customCss.length + " chars)."
+          : "Custom CSS cleared.";
+      },
+    });
+
+    const clearCssBtn = h("button", {
+      type: "button",
+      className: "gd-chip",
+      text: "Clear CSS",
+      onClick: function () {
+        refs.customCssInput.value = "";
+        updatePref({ customCss: "" });
+        refs.customCssStatus.textContent = "Custom CSS cleared.";
+      },
+    });
+
+    refs.advBody = h("div", { className: "gd-adv-body" }, [
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-adv-sublabel", text: "Custom 3-Color Theme Builder" }),
+        h("div", { className: "gd-color-triplet" }, [
+          h("div", { className: "gd-color-field" }, [
+            h("span", { className: "gd-color-field-label", text: "Background" }),
+            h("div", { className: "gd-color-field-controls" }, [
+              refs.advBgPicker,
+              refs.advBgHex,
+              advBgAutoBtn,
+            ]),
+          ]),
+          h("div", { className: "gd-color-field" }, [
+            h("span", { className: "gd-color-field-label", text: "Surface / Card" }),
+            h("div", { className: "gd-color-field-controls" }, [
+              refs.advSurfPicker,
+              refs.advSurfHex,
+              advSurfAutoBtn,
+            ]),
+          ]),
+          h("div", { className: "gd-color-field" }, [
+            h("span", { className: "gd-color-field-label", text: "Accent" }),
+            h("div", { className: "gd-color-field-controls" }, [
+              refs.advAccentPicker,
+              refs.advAccentHex,
+              advAccentAutoBtn,
+            ]),
+          ]),
+        ]),
+        h("div", { className: "gd-save-theme-row" }, [refs.saveThemeNameInput, saveThemeBtn]),
+        refs.saveThemeStatus,
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-adv-sublabel", text: "Local Background Wallpaper" }),
+        wallpaperInput,
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Custom background image" }),
+            refs.wallpaperStatus,
+          ]),
+          h("div", { className: "gd-btn-row", style: { marginTop: "0" } }, [
+            wallpaperChooseBtn,
+            refs.wallpaperClearBtn,
+          ]),
+        ]),
+        refs.wallpaperSlidersWrap,
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-adv-sublabel", text: "Custom CSS Injection" }),
+        refs.customCssInput,
+        h("div", { className: "gd-btn-row" }, [applyCssBtn, clearCssBtn, refs.customCssStatus]),
+      ]),
+    ]);
+
+    refs.advToggleBtn = h(
+      "button",
+      {
+        type: "button",
+        className: "gd-adv-toggle",
+        "aria-expanded": "false",
+        onClick: function () {
+          const open = !refs.advBody.classList.contains("open");
+          refs.advBody.classList.toggle("open", open);
+          refs.advToggleBtn.setAttribute("aria-expanded", open ? "true" : "false");
+        },
+      },
+      [
+        h("span", { text: "Advanced — 3-Color Builder, Wallpaper & Custom CSS" }),
+        h("span", { className: "gd-adv-chev", text: "▶" }),
+      ]
+    );
+
+    const secAdvanced = h("div", { className: "gd-section" }, [refs.advToggleBtn, refs.advBody]);
+
     // --- Dialog Shell 1: Theme & Appearance ---
     refs.themeDialog = h(
       "div",
@@ -4217,6 +6033,7 @@
           secLayout,
           secTypo,
           secPerf,
+          secAdvanced,
         ]),
         h("div", { className: "gd-footer" }, [
           h("button", {
@@ -4224,9 +6041,19 @@
             className: "gd-btn-text",
             text: "Reset theme defaults",
             onClick: function () {
+              const invoke = getTauriInvoke();
+              if (typeof invoke === "function") {
+                invoke("clear_custom_bg").catch(function () {});
+              }
+              setCustomBgFromBase64("", "");
               updatePref({
                 theme: DEFAULT_PREFS.theme,
                 customBg: DEFAULT_PREFS.customBg,
+                customSurface: DEFAULT_PREFS.customSurface,
+                customAccent: DEFAULT_PREFS.customAccent,
+                bgImageDim: DEFAULT_PREFS.bgImageDim,
+                bgImageBlur: DEFAULT_PREFS.bgImageBlur,
+                customCss: DEFAULT_PREFS.customCss,
                 glassyEffect: DEFAULT_PREFS.glassyEffect,
                 glassBlur: DEFAULT_PREFS.glassBlur,
                 chatWidth: DEFAULT_PREFS.chatWidth,
@@ -4250,7 +6077,29 @@
       ]
     );
 
-    // --- Dialog Shell 2: Telemetry & Debloat ---
+    // --- Dialog Shell 2: Privacy (Anti-Peeking Streamer Mode + Telemetry & Debloat) ---
+    const antiPeekSw = makeSwitch(function (checked) {
+      updatePref({ antiPeeking: checked });
+      syncControlsToUI();
+    });
+    refs.antiPeeking = antiPeekSw.input;
+
+    const secStreamer = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Streamer & Anti-Peeking" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Anti-Peeking (Streamer Mode)" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Replaces inactive chat & notebook titles with a clean horizontal bar until opened, and masks your account name, email & avatar",
+            }),
+          ]),
+          antiPeekSw.wrap,
+        ]),
+      ]),
+    ]);
+
     refs.telemetryDialog = h(
       "div",
       {
@@ -4262,10 +6111,11 @@
       },
       [
         h("div", { className: "gd-header" }, [
-          h("h2", { className: "gd-title", text: "Telemetry & Debloat" }),
+          h("h2", { className: "gd-title", text: "Privacy" }),
           h("span", { className: "gd-kbd", text: "Ctrl + ." }),
         ]),
         h("div", { className: "gd-body" }, [
+          secStreamer,
           refs.telemetryStatsLine,
           secTrackers,
           secMenuClutter,
@@ -4277,6 +6127,7 @@
             text: "Reset defaults",
             onClick: function () {
               updatePref({
+                antiPeeking: DEFAULT_PREFS.antiPeeking,
                 blockClearcutLogs: DEFAULT_PREFS.blockClearcutLogs,
                 blockGen204Pings: DEFAULT_PREFS.blockGen204Pings,
                 blockAnalyticsAds: DEFAULT_PREFS.blockAnalyticsAds,
@@ -4488,6 +6339,179 @@
       ]),
     ]);
 
+    // --- Workspace Productivity Extensions (Folders, Prompt Library & Zero-Server Chat Sync) ---
+    const extFoldersSw = makeSwitch(function (checked) {
+      updatePref({ extFolders: checked });
+      syncControlsToUI();
+    });
+    refs.extFolders = extFoldersSw.input;
+
+    const extHideFolderedSw = makeSwitch(function (checked) {
+      updatePref({ extHideFolderedChats: checked });
+    });
+    refs.extHideFolderedChats = extHideFolderedSw.input;
+
+    const extPromptLibSw = makeSwitch(function (checked) {
+      updatePref({ extPromptLibrary: checked });
+      syncControlsToUI();
+    });
+    refs.extPromptLibrary = extPromptLibSw.input;
+
+    refs.extSyncStatus = h("span", {
+      className: "gd-row-sub",
+      style: { display: "block", marginTop: "8px" },
+      text: "Sync themes, folders & prompts across devices via any pinned Gemini chat (or local JSON file).",
+    });
+
+    const syncJsonImportInput = h("input", {
+      type: "file",
+      accept: "application/json,.json",
+      style: { display: "none" },
+      onChange: function () {
+        const f = syncJsonImportInput.files && syncJsonImportInput.files[0];
+        syncJsonImportInput.value = "";
+        if (!f) return;
+        const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
+        if (!ws || typeof ws.importBackupFile !== "function") {
+          refs.extSyncStatus.textContent = "Workspace sync engine unavailable.";
+          return;
+        }
+        ws.importBackupFile(f, function (msg) {
+          refs.extSyncStatus.textContent = msg;
+          syncControlsToUI();
+        });
+      },
+    });
+
+    const secWorkspaceExt = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Workspace & Productivity" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Chat Folders & Rearrange (Ctrl + Shift + F)" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Organize chats into colored folders in the sidebar with custom order & search",
+            }),
+          ]),
+          extFoldersSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: 'Hide foldered chats from "All"' }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Keep the main sidebar list decluttered once chats are sorted into folders",
+            }),
+          ]),
+          extHideFolderedSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Prompt Library (Ctrl + Shift + P)" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Save reusable prompts locally with {{variable}} templates & 1-click insert",
+            }),
+          ]),
+          extPromptLibSw.wrap,
+        ]),
+        h("div", { className: "gd-btn-row", style: { marginTop: "10px" } }, [
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Open Folders",
+            onClick: function () {
+              closeModal();
+              if (
+                window.__GEMINI_DESKTOP_WORKSPACE__ &&
+                typeof window.__GEMINI_DESKTOP_WORKSPACE__.openFoldersModal === "function"
+              ) {
+                window.__GEMINI_DESKTOP_WORKSPACE__.openFoldersModal();
+              }
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Open Prompt Library",
+            onClick: function () {
+              closeModal();
+              if (
+                window.__GEMINI_DESKTOP_WORKSPACE__ &&
+                typeof window.__GEMINI_DESKTOP_WORKSPACE__.openPromptsModal === "function"
+              ) {
+                window.__GEMINI_DESKTOP_WORKSPACE__.openPromptsModal();
+              }
+            },
+          }),
+        ]),
+      ]),
+    ]);
+
+    const secCloudSync = h("div", { className: "gd-section" }, [
+      h("div", { className: "gd-section-label", text: "Zero-Server Sync (via Gemini Chat or JSON)" }),
+      h("div", { className: "gd-card" }, [
+        h("div", { className: "gd-btn-row", style: { marginTop: "0" } }, [
+          h("button", {
+            type: "button",
+            className: "gd-chip active",
+            text: "Push Sync to Chat",
+            onClick: function () {
+              const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
+              if (!ws || typeof ws.pushSyncToChat !== "function") {
+                refs.extSyncStatus.textContent = "Workspace sync engine unavailable.";
+                return;
+              }
+              ws.pushSyncToChat(function (msg, shouldClose) {
+                refs.extSyncStatus.textContent = msg;
+                if (shouldClose) closeModal();
+              });
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Restore from This Chat",
+            onClick: function () {
+              const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
+              if (!ws || typeof ws.restoreSyncFromChat !== "function") {
+                refs.extSyncStatus.textContent = "Workspace sync engine unavailable.";
+                return;
+              }
+              ws.restoreSyncFromChat(function (msg) {
+                refs.extSyncStatus.textContent = msg;
+                syncControlsToUI();
+              });
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Export JSON",
+            onClick: function () {
+              const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
+              if (ws && typeof ws.exportBackupFile === "function") {
+                refs.extSyncStatus.textContent = ws.exportBackupFile();
+              }
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "gd-chip",
+            text: "Import JSON",
+            onClick: function () {
+              syncJsonImportInput.click();
+            },
+          }),
+        ]),
+        syncJsonImportInput,
+        refs.extSyncStatus,
+      ]),
+    ]);
+
     // --- Dialog Shell 3: Extensions ---
     refs.extensionsDialog = h(
       "div",
@@ -4504,6 +6528,8 @@
           h("span", { className: "gd-kbd", text: "Ctrl + ;" }),
         ]),
         h("div", { className: "gd-body" }, [
+          secWorkspaceExt,
+          secCloudSync,
           refs.watermarkStatsLine,
           secWatermark,
           secExtCredits,
@@ -4515,6 +6541,9 @@
             text: "Reset defaults",
             onClick: function () {
               updatePref({
+                extFolders: DEFAULT_PREFS.extFolders,
+                extHideFolderedChats: DEFAULT_PREFS.extHideFolderedChats,
+                extPromptLibrary: DEFAULT_PREFS.extPromptLibrary,
                 extWatermarkRemover: DEFAULT_PREFS.extWatermarkRemover,
                 extWatermarkCleanDownload: DEFAULT_PREFS.extWatermarkCleanDownload,
                 extWatermarkCleanCopy: DEFAULT_PREFS.extWatermarkCleanCopy,
@@ -4539,7 +6568,7 @@
         id: "gd-backdrop",
         role: "dialog",
         "aria-modal": "true",
-        "aria-label": "Gemini Desktop Settings",
+        "aria-label": "Barda Settings",
         onClick: function (ev) {
           if (ev.target === refs.backdrop) closeModal();
         },
@@ -4647,11 +6676,14 @@
   function syncControlsToUI() {
     if (!shadowRoot) return;
 
+    const hasColorOverride =
+      isHexColor(prefs.customBg) || isHexColor(prefs.customSurface) || isHexColor(prefs.customAccent);
+
     for (const k in refs.defaultButtons) {
-      refs.defaultButtons[k].classList.toggle("active", prefs.theme === k && !prefs.customBg);
+      refs.defaultButtons[k].classList.toggle("active", prefs.theme === k && !hasColorOverride);
     }
-    for (const k in refs.presetCards) {
-      refs.presetCards[k].classList.toggle("active", prefs.theme === k && !prefs.customBg);
+    if (typeof refs.renderThemeCarousel === "function") {
+      refs.renderThemeCarousel();
     }
 
     const resolved = resolveActivePalette();
@@ -4660,9 +6692,39 @@
     if (refs.bgHexInput && document.activeElement !== refs.bgHexInput) {
       refs.bgHexInput.value = prefs.customBg || effectiveBg;
     }
+    if (refs.advBgPicker && isHexColor(effectiveBg)) refs.advBgPicker.value = effectiveBg;
+    if (refs.advBgHex && document.activeElement !== refs.advBgHex) {
+      refs.advBgHex.value = prefs.customBg || effectiveBg;
+    }
     for (let i = 0; i < refs.bgDots.length; i++) {
       refs.bgDots[i].el.classList.toggle("active", prefs.customBg === refs.bgDots[i].hex);
     }
+
+    const effectiveSurf = isHexColor(prefs.customSurface) ? prefs.customSurface : resolved.palette.surfaceLow;
+    if (refs.advSurfPicker && isHexColor(effectiveSurf)) refs.advSurfPicker.value = effectiveSurf;
+    if (refs.advSurfHex && document.activeElement !== refs.advSurfHex) {
+      refs.advSurfHex.value = prefs.customSurface || effectiveSurf;
+    }
+
+    const effectiveAcc = isHexColor(prefs.customAccent) ? prefs.customAccent : resolved.palette.accent;
+    if (refs.advAccentPicker && isHexColor(effectiveAcc)) refs.advAccentPicker.value = effectiveAcc;
+    if (refs.advAccentHex && document.activeElement !== refs.advAccentHex) {
+      refs.advAccentHex.value = prefs.customAccent || effectiveAcc;
+    }
+
+    const hasWp = !!customBgBlobUrl;
+    if (refs.wallpaperClearBtn) refs.wallpaperClearBtn.style.display = hasWp ? "inline-flex" : "none";
+    if (refs.wallpaperSlidersWrap) refs.wallpaperSlidersWrap.style.display = hasWp ? "block" : "none";
+    if (refs.bgDimSlider) refs.bgDimSlider.value = String(prefs.bgImageDim);
+    if (refs.bgDimPill) refs.bgDimPill.textContent = prefs.bgImageDim + "%";
+    if (refs.bgBlurSlider) refs.bgBlurSlider.value = String(prefs.bgImageBlur);
+    if (refs.bgBlurPill) refs.bgBlurPill.textContent = prefs.bgImageBlur + "px";
+
+    if (refs.customCssInput && document.activeElement !== refs.customCssInput) {
+      refs.customCssInput.value = prefs.customCss || "";
+    }
+
+    if (refs.antiPeeking) refs.antiPeeking.checked = !!prefs.antiPeeking;
 
     if (refs.widthSlider) refs.widthSlider.value = String(prefs.chatWidth);
     if (refs.widthPill) refs.widthPill.textContent = formatWidthLabel(prefs.chatWidth);
@@ -4702,6 +6764,9 @@
     if (refs.hideFeedbackMenu) refs.hideFeedbackMenu.checked = !!prefs.hideFeedbackMenu;
     if (refs.hideHelpMenu) refs.hideHelpMenu.checked = !!prefs.hideHelpMenu;
 
+    if (refs.extFolders) refs.extFolders.checked = !!prefs.extFolders;
+    if (refs.extHideFolderedChats) refs.extHideFolderedChats.checked = !!prefs.extHideFolderedChats;
+    if (refs.extPromptLibrary) refs.extPromptLibrary.checked = !!prefs.extPromptLibrary;
     if (refs.extWatermarkRemover) refs.extWatermarkRemover.checked = !!prefs.extWatermarkRemover;
     if (refs.extWatermarkCleanDownload) {
       refs.extWatermarkCleanDownload.checked = !!prefs.extWatermarkCleanDownload;
@@ -4760,6 +6825,9 @@
   function openModal(kind) {
     ensureHudMounted();
     activeModal = normalizeModalKind(kind);
+    if (activeModal === "theme" && typeof refs.getCarouselPageForTheme === "function") {
+      themeCarouselPage = refs.getCarouselPageForTheme(prefs.theme);
+    }
     syncControlsToUI();
     if (refs.themeDialog) {
       refs.themeDialog.style.display = activeModal === "theme" ? "flex" : "none";
@@ -4839,6 +6907,29 @@
   }
   window.addEventListener("gd-split-state", onSplitState);
 
+  function onCustomBgChanged() {
+    loadCustomWallpaperFromBackend();
+  }
+  window.addEventListener("gd-custom-bg-changed", onCustomBgChanged);
+
+  let peekNavTimer = 0;
+  let subpageLateTimer = 0;
+  function onNavCheckAntiPeeking() {
+    if (peekNavTimer) window.clearTimeout(peekNavTimer);
+    if (subpageLateTimer) window.clearTimeout(subpageLateTimer);
+    peekNavTimer = window.setTimeout(function () {
+      peekNavTimer = 0;
+      if (prefs.antiPeeking) syncAntiPeekingMarks();
+      syncSubpageUltraPromoCards();
+    }, 120);
+    subpageLateTimer = window.setTimeout(function () {
+      subpageLateTimer = 0;
+      syncSubpageUltraPromoCards();
+    }, 480);
+  }
+  window.addEventListener("popstate", onNavCheckAntiPeeking);
+  document.addEventListener("click", onNavCheckAntiPeeking, true);
+
   // Sync live theme/layout/extension changes automatically between left & right Split View panes
   function onCrossPaneStorage(ev) {
     if (!ev || ev.key !== STORAGE_KEY || !ev.newValue) return;
@@ -4863,7 +6954,34 @@
     window.removeEventListener("gd-watermark-stats", onWatermarkStats);
     window.removeEventListener("gd-download-finished", onDownloadFinished);
     window.removeEventListener("gd-split-state", onSplitState);
+    window.removeEventListener("gd-custom-bg-changed", onCustomBgChanged);
+    window.removeEventListener("popstate", onNavCheckAntiPeeking);
+    document.removeEventListener("click", onNavCheckAntiPeeking, true);
     window.removeEventListener("storage", onCrossPaneStorage);
+    if (peekNavTimer) {
+      window.clearTimeout(peekNavTimer);
+      peekNavTimer = 0;
+    }
+    if (subpageLateTimer) {
+      window.clearTimeout(subpageLateTimer);
+      subpageLateTimer = 0;
+    }
+    clearAntiPeekingMarks();
+    try {
+      delete window.__GEMINI_DESKTOP_HUD_BRIDGE__;
+    } catch (_) {
+      window.__GEMINI_DESKTOP_HUD_BRIDGE__ = undefined;
+    }
+    if (customBgBlobUrl) {
+      try {
+        URL.revokeObjectURL(customBgBlobUrl);
+      } catch (_) {}
+      customBgBlobUrl = "";
+    }
+    const oldBgLayer = document.getElementById(CUSTOM_BG_LAYER_ID);
+    if (oldBgLayer && oldBgLayer.parentNode) oldBgLayer.parentNode.removeChild(oldBgLayer);
+    const oldUserCss = document.getElementById(CUSTOM_CSS_STYLE_ID);
+    if (oldUserCss && oldUserCss.parentNode) oldUserCss.parentNode.removeChild(oldUserCss);
     window.removeEventListener("pointermove", onSplitDragPointerMove, true);
     window.removeEventListener("pointerup", onSplitDragPointerUp, true);
     window.removeEventListener("pointercancel", cancelSplitDrag, true);
@@ -4888,7 +7006,21 @@
     }
     if (document.documentElement) {
       document.documentElement.removeAttribute("data-gd-split-dragging");
+      document.documentElement.removeAttribute("data-gd-split-open");
     }
+    // Strip split header tags so F9 hot-reload leaves zero stale attributes on native sidebar nodes
+    [
+      "data-gd-split-brand",
+      "data-gd-split-brand-compact",
+      "data-gd-split-hide-wordmark",
+      "data-gd-split-nav-group",
+      "data-gd-split-header-row",
+      "data-gd-nav-icon-btn",
+    ].forEach(function (attr) {
+      document.querySelectorAll("[" + attr + "]").forEach(function (el) {
+        el.removeAttribute(attr);
+      });
+    });
     const oldHandle = document.getElementById(SPLIT_HANDLE_ID);
     if (oldHandle && oldHandle.parentNode) oldHandle.parentNode.removeChild(oldHandle);
     const oldDragOverlay = document.getElementById(SPLIT_OVERLAY_ID);
@@ -4899,8 +7031,6 @@
       overlayObserver.disconnect();
       overlayObserver = null;
     }
-    const oldReload = document.getElementById(RELOAD_BTN_ID);
-    if (oldReload && oldReload.parentNode) oldReload.parentNode.removeChild(oldReload);
     const oldSplit = document.getElementById(SPLIT_BTN_ID);
     if (oldSplit && oldSplit.parentNode) oldSplit.parentNode.removeChild(oldSplit);
     const oldFilesBtn = document.getElementById(SNACKBAR_FILES_BTN_ID);
@@ -4946,13 +7076,38 @@
       .catch(function () {});
   }
 
+  // Clean bridge for modular extensions (e.g. inject/workspace_tools.js)
+  window.__GEMINI_DESKTOP_HUD_BRIDGE__ = {
+    getPrefs: function () {
+      return Object.assign({}, prefs);
+    },
+    getPaletteInfo: function () {
+      const resolved = resolveActivePalette();
+      return {
+        palette: resolved.palette,
+        glassOn: !!prefs.glassyEffect,
+        blurPx: prefs.glassBlur,
+      };
+    },
+    applyImportedPrefs: function (nextRaw) {
+      prefs = sanitizePrefs(nextRaw);
+      applyAll();
+      if (shadowRoot) syncControlsToUI();
+      persistPrefs();
+    },
+    persistWorkspaceMirror: function () {
+      persistPrefs();
+    },
+  };
+
   function init() {
     applyAll();
-    ensureSidebarReloadButton();
+    ensureSidebarSplitButton();
     startOverlayGuard();
     syncFromBackendConfig();
     loadLinuxDmabufState();
     loadSplitViewState();
+    loadCustomWallpaperFromBackend();
   }
 
   applyThemeAndLayout();

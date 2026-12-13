@@ -45,19 +45,19 @@ jobs:
       - name: Package Linux tar.gz & AppImage
         run: |
           mkdir -p release-stage out-artifacts
-          cp target/release/gemini-desktop release-stage/
-          cp icons/icon.png release-stage/gemini-desktop.png
+          cp target/release/barda release-stage/
+          cp icons/icon.png release-stage/barda.png
           cp install-linux.sh README.md LICENSE THIRD_PARTY_LICENSES.md release-stage/
           chmod +x release-stage/install-linux.sh
-          tar -czf out-artifacts/gemini-debloated-linux-x86_64.tar.gz -C release-stage .
+          tar -czf out-artifacts/barda-linux-x86_64.tar.gz -C release-stage .
           APPIMG=$(ls target/release/bundle/appimage/*.AppImage | head -n 1)
-          cp "$APPIMG" out-artifacts/gemini-debloated-linux-x86_64.AppImage
-          chmod +x out-artifacts/gemini-debloated-linux-x86_64.AppImage
+          cp "$APPIMG" out-artifacts/barda-linux-x86_64.AppImage
+          chmod +x out-artifacts/barda-linux-x86_64.AppImage
 
       - name: Upload Linux artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-debloated-linux-x86_64
+          name: barda-linux-x86_64
           path: out-artifacts/*
 
   build-windows:
@@ -81,14 +81,14 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force release-stage, out-artifacts | Out-Null
-          Copy-Item target/release/gemini-desktop.exe release-stage/
+          Copy-Item target/release/barda.exe release-stage/
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md release-stage/
-          Compress-Archive -Path release-stage/* -DestinationPath out-artifacts/gemini-debloated-windows-x86_64.zip
+          Compress-Archive -Path release-stage/* -DestinationPath out-artifacts/barda-windows-x86_64.zip
 
       - name: Upload Windows artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-debloated-windows-x86_64
+          name: barda-windows-x86_64
           path: out-artifacts/*
 
   build-macos:
@@ -125,12 +125,12 @@ jobs:
         run: |
           mkdir -p out-artifacts
           DMG=$(ls target/universal-apple-darwin/release/bundle/dmg/*.dmg | head -n 1)
-          cp "$DMG" out-artifacts/gemini-debloated-macos-universal.dmg
+          cp "$DMG" out-artifacts/barda-macos-universal.dmg
 
       - name: Upload macOS artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-debloated-macos-universal
+          name: barda-macos-universal
           path: out-artifacts/*
 
   publish-release:
@@ -161,7 +161,7 @@ jobs:
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          name: "Gemini Debloated ${{ github.ref_name }}"
+          name: "Barda ${{ github.ref_name }}"
           body_path: release-notes.md
           generate_release_notes: false
           files: artifacts/*

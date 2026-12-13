@@ -512,7 +512,7 @@
           if (
             t.id === BAR_ID ||
             t.id === "gd-hud-host" ||
-            t.id === "gd-sidebar-reload-btn" ||
+            t.id === "gd-sidebar-split-btn" ||
             (t.closest &&
               t.closest("#" + BAR_ID + ", bard-sidenav, side-navigation-v2, side-navigation-content"))
           ) {

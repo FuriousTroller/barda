@@ -1,6 +1,33 @@
 # Changelog
 
-All notable changes to **Gemini Debloated** are documented in this file.
+All notable changes to **Barda** are documented in this file.
+
+## [0.4.1] - 2026-12-13
+
+### Rebranded to Barda
+- Rebranded the project, crate, binary (`barda`), window title, installers, AUR `PKGBUILD`, and release artifacts from `gemini-debloated` to **Barda** — an independent, unofficial lightweight desktop client for Google Gemini.
+- Kept Tauri's app identifier (`com.dasnegros.gemini-desktop`), `localStorage` keys, and legacy chat-sync markers backward-compatible so existing logins, `config.json`, custom themes, folders, and prompts carry over automatically with zero data loss.
+
+### Theme Studio, Carousel & Custom Wallpapers
+- **18 Built-in Theme Presets Carousel**: Expanded the Theme selector into a 3-page carousel (`◀ • • • ▶`) featuring **OLED Black**, **Catppuccin Mocha**, **Nord Frost**, **Tokyo Night**, **Glass Dark**, **Stained Green**, **Velvet Red**, **Sunset Amber**, **Aurora Violet**, **Abyssal Ocean**, **Sakura Dusk**, **Cyber Teal**, **Rosé Pine**, **Gruvbox Dark**, **Dracula**, **Kanagawa**, **Everforest**, and **Catppuccin Latte**.
+- **Collapsible `Advanced` Theme Studio**:
+  - **3-Color Custom Theme Builder**: Customize **Background**, **Surface**, and **Accent** live and save up to 12 named custom themes directly into your Theme selector.
+  - **Custom Local Wallpaper**: Pick any local PNG/JPG/WebP image (stored locally in `app_config_dir()` via Tauri IPC) with real-time **Dimmer** and **Blur** sliders designed for Glassmorphism.
+  - **Custom CSS Injection**: Write live custom CSS overrides inside the Theme modal (100% Trusted Types CSP safe, persisted in `config.json`).
+
+### Privacy & Streamer Anti-Peeking Mode (`Ctrl + .`)
+- Renamed **Telemetry** → **Privacy** in Gemini's Settings menu.
+- **Anti-Peeking (Streamer Mode)**: Instantly masks inactive sidebar chat & notebook titles into sleek horizontal bars (zero flash on sidebar expand/collapse) and reveals a title only when you enter that conversation; also masks your account name, email, and blurs your avatar both on the main page and inside Google's Account Switcher iframe.
+
+### Workspace Extensions (`Ctrl + ;`)
+- **Chat Folders & Rearrange (`Ctrl + Shift + F`)**: Organize conversations into color-coded folders & 1-level subfolders right inside the sidebar above `All`, reorder folders and chats (`▲▼`), optionally hide foldered chats from `All`, and respect Anti-Peeking mode automatically.
+- **Prompt Library (`Ctrl + Shift + P`)**: Save, tag, search, reorder (`▲▼`), and reuse prompts locally with dynamic `{{variable}}` fill-in forms and 1-click insertion into Gemini's prompt box.
+- **Zero-Server Sync via Gemini Chat + JSON Backup**: Sync your folders, prompts, themes, and preferences across devices with zero third-party servers — push a structured `---BARDA-SYNC-V1---` snapshot directly into any private Gemini chat and restore from it with confirmation, or export/import offline `barda-backup.json` files.
+
+### UI & Developer Polish
+- **AI Thinking Alignment**: Unlocked Gemini's `model-thoughts` / `.thoughts-header` container width so thinking blocks align cleanly with your custom Chat Content Width.
+- **Cleaner 3-Button Sidebar Header**: Removed the redundant sidebar Reload button (replaced by `Ctrl + R` / `Ctrl + Shift + R`), giving both desktop and narrow Split View drawers crisp, uniform alignment for `[Split] [Search] [Close/Collapse]` without clipping.
+- **Improved Debug Hot-Reload**: `F9` now hot-reloads `inject/dev_debug.js` alongside the core scripts.
 
 ## [0.3.2] - 2026-12-13
 
