@@ -346,18 +346,59 @@
     };
   }
 
+  function evaluateRestoredCorrelation(pixels, alphaMap, gain) {
+    const n = alphaMap.length;
+    const gray = new Float32Array(n);
+    for (let i = 0; i < n; i++) {
+      const rawAlpha = alphaMap[i];
+      const pIdx = i * 4;
+      let r = pixels[pIdx];
+      let g = pixels[pIdx + 1];
+      let b = pixels[pIdx + 2];
+      if (Math.max(0, rawAlpha - ALPHA_NOISE_FLOOR) * gain >= ALPHA_THRESHOLD) {
+        const alpha = Math.min(rawAlpha * gain, MAX_ALPHA);
+        const oneMinusAlpha = 1.0 - alpha;
+        r = Math.max(0, Math.min(255, (r - alpha * LOGO_VALUE) / oneMinusAlpha));
+        g = Math.max(0, Math.min(255, (g - alpha * LOGO_VALUE) / oneMinusAlpha));
+        b = Math.max(0, Math.min(255, (b - alpha * LOGO_VALUE) / oneMinusAlpha));
+      }
+      gray[i] = (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0;
+    }
+    return normalizedCrossCorrelation(gray, alphaMap);
+  }
+
+  // Fit exact alphaGain via binary search so residual correlation with the star template crosses 0
+  // (prevents dark over-subtraction scars when Gemini reduces watermark opacity across model versions).
+  function fitOptimalAlphaGain(pixels, alphaMap) {
+    let lo = 0.05;
+    let hi = 1.35;
+    for (let it = 0; it < 12; it++) {
+      const mid = (lo + hi) * 0.5;
+      if (evaluateRestoredCorrelation(pixels, alphaMap, mid) > 0) {
+        lo = mid;
+      } else {
+        hi = mid;
+      }
+    }
+    const fitted = Math.max(0.05, Math.min(1.35, (lo + hi) * 0.5));
+    const errFitted = Math.abs(evaluateRestoredCorrelation(pixels, alphaMap, fitted));
+    const errDefault = Math.abs(evaluateRestoredCorrelation(pixels, alphaMap, 1.0));
+    return errFitted <= errDefault ? fitted : 1.0;
+  }
+
   function applyReverseAlphaBlending(ctx, x, y, size, alphaMap) {
     const imgData = ctx.getImageData(x, y, size, size);
     const pixels = imgData.data;
+    const gain = fitOptimalAlphaGain(pixels, alphaMap);
 
     for (let row = 0; row < size; row++) {
       for (let col = 0; col < size; col++) {
         const aIdx = row * size + col;
         const rawAlpha = alphaMap[aIdx];
-        const signalAlpha = Math.max(0, rawAlpha - ALPHA_NOISE_FLOOR);
+        const signalAlpha = Math.max(0, rawAlpha - ALPHA_NOISE_FLOOR) * gain;
         if (signalAlpha < ALPHA_THRESHOLD) continue;
 
-        const alpha = Math.min(rawAlpha, MAX_ALPHA);
+        const alpha = Math.min(rawAlpha * gain, MAX_ALPHA);
         const oneMinusAlpha = 1.0 - alpha;
         const pIdx = aIdx * 4;
 
@@ -370,6 +411,7 @@
     }
 
     ctx.putImageData(imgData, x, y);
+    return gain;
   }
 
   async function decodeBlobToSource(blob) {
@@ -620,15 +662,56 @@
     }
   }
 
-  // --- User Download/Copy Click Intent Gate ---
+  // --- Tauri IPC Helper (Native GTK Clipboard fallback on Linux Wayland/X11) ---
+  function getTauriInvoke() {
+    return (
+      (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
+      (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) ||
+      null
+    );
+  }
+
+  function blobToBase64(blob) {
+    return new Promise(function (resolve, reject) {
+      const reader = new FileReader();
+      reader.onloadend = function () {
+        const res = typeof reader.result === "string" ? reader.result : "";
+        const comma = res.indexOf(",");
+        if (comma >= 0) resolve(res.slice(comma + 1));
+        else reject(new Error("Invalid data URL"));
+      };
+      reader.onerror = function () {
+        reject(new Error("FileReader failed"));
+      };
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function copyBlobToNativeClipboard(blob) {
+    const invoke = getTauriInvoke();
+    if (typeof invoke !== "function" || !(blob instanceof Blob)) return false;
+    try {
+      const pngBase64 = await blobToBase64(blob);
+      const ok = await invoke("copy_png_to_clipboard", { pngBase64: pngBase64 });
+      return ok === true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  // --- User Download/Copy Click Intent Gate (supports Image Viewer ... menu & inline actions) ---
   let recentDownloadIntentUntil = 0;
-  const ACTION_LABEL_RE = /(download|copy|tải xuống|sao chép|下载|复制)/i;
+  let recentCopyIntentUntil = 0;
+  const DOWNLOAD_LABEL_RE = /(download|tải xuống|tải về|下载)/i;
+  const COPY_LABEL_RE = /(copy|sao chép|复制)/i;
 
   function onUserActionIntent(ev) {
     if (!config.extWatermarkRemover) return;
     const t = ev.target;
     if (!t || typeof t.closest !== "function") return;
-    const btn = t.closest('button, [role="button"], a[download]');
+    const btn = t.closest(
+      'button, [role="button"], [role="menuitem"], [role="menuitemradio"], gem-menu-item, a[download], a[role="menuitem"]'
+    );
     if (!btn) return;
     const lbl = (
       (btn.getAttribute("aria-label") || "") +
@@ -637,13 +720,16 @@
       " " +
       (btn.textContent || "")
     ).trim();
-    if (btn.hasAttribute("download") || ACTION_LABEL_RE.test(lbl)) {
+    if (btn.hasAttribute("download") || DOWNLOAD_LABEL_RE.test(lbl)) {
       recentDownloadIntentUntil = Date.now() + 15000;
+    }
+    if (COPY_LABEL_RE.test(lbl)) {
+      recentCopyIntentUntil = Date.now() + 15000;
     }
   }
   document.addEventListener("click", onUserActionIntent, true);
 
-  // --- Hook 1: navigator.clipboard.write (Gemini "Copy image" button) ---
+  // --- Hook 1: navigator.clipboard.write (Synchronous WebKitGTK-safe + Native GTK fallback) ---
   const clipboardRef = navigator.clipboard;
   const origClipboardWrite =
     clipboardRef && typeof clipboardRef.write === "function"
@@ -652,67 +738,100 @@
 
   let hookedClipboardWrite = null;
   if (origClipboardWrite) {
-    hookedClipboardWrite = async function gdWatermarkClipboardWrite(items) {
+    hookedClipboardWrite = function gdWatermarkClipboardWrite(items) {
       if (!config.extWatermarkRemover || !config.extWatermarkCleanCopy) {
         return origClipboardWrite(items);
       }
 
-      try {
-        const list = Array.from(items || []);
-        const hasImage = list.some(function (it) {
-          return (
-            it &&
-            Array.isArray(it.types) &&
-            it.types.some(function (t) {
-              return /^image\//i.test(t);
-            })
-          );
-        });
-        if (!hasImage || typeof ClipboardItem !== "function") {
-          return origClipboardWrite(items);
-        }
-
-        const outItems = [];
-        let modified = false;
-
-        for (let i = 0; i < list.length; i++) {
-          const item = list[i];
-          const types = Array.isArray(item && item.types) ? item.types : [];
-          const imgType = types.find(function (t) {
+      const list = Array.from(items || []);
+      const hasImage = list.some(function (it) {
+        return (
+          it &&
+          Array.isArray(it.types) &&
+          it.types.some(function (t) {
             return /^image\//i.test(t);
-          });
-          if (!imgType || typeof item.getType !== "function") {
-            outItems.push(item);
-            continue;
-          }
-
-          const srcBlob = await item.getType(imgType);
-          const result = await processImageBlob(srcBlob, { forcePng: true });
-          if (!result.removed) {
-            outItems.push(item);
-            continue;
-          }
-
-          const nextData = {};
-          for (let j = 0; j < types.length; j++) {
-            if (!/^image\//i.test(types[j])) {
-              nextData[types[j]] = item.getType(types[j]);
-            }
-          }
-          nextData["image/png"] = result.blob;
-          outItems.push(new ClipboardItem(nextData));
-          modified = true;
-        }
-
-        return origClipboardWrite(modified ? outItems : items);
-      } catch (_) {
+          })
+        );
+      });
+      if (!hasImage || typeof ClipboardItem !== "function") {
         return origClipboardWrite(items);
       }
+
+      // IMPORTANT: Keep origClipboardWrite synchronous inside the user gesture so WebKitGTK
+      // never expires the clipboard activation token before write() is invoked.
+      let cleanedBlobPromise = null;
+      let watermarkWasRemoved = false;
+      const outItems = [];
+
+      for (let i = 0; i < list.length; i++) {
+        const item = list[i];
+        const types = Array.isArray(item && item.types) ? item.types : [];
+        const imgType = types.find(function (t) {
+          return /^image\//i.test(t);
+        });
+        if (!imgType || typeof item.getType !== "function") {
+          outItems.push(item);
+          continue;
+        }
+
+        const singleCleanPromise = Promise.resolve()
+          .then(function () {
+            return item.getType(imgType);
+          })
+          .then(function (srcBlob) {
+            return processImageBlob(srcBlob, { forcePng: true }).then(function (res) {
+              if (res && res.removed) {
+                watermarkWasRemoved = true;
+              }
+              return (res && res.blob) || srcBlob;
+            });
+          });
+
+        if (!cleanedBlobPromise) cleanedBlobPromise = singleCleanPromise;
+
+        const nextData = {};
+        for (let j = 0; j < types.length; j++) {
+          if (!/^image\//i.test(types[j])) {
+            nextData[types[j]] = item.getType(types[j]);
+          }
+        }
+        nextData["image/png"] = singleCleanPromise;
+        outItems.push(new ClipboardItem(nextData));
+      }
+
+      const writePromise = origClipboardWrite(outItems);
+
+      // Guarantee the cleaned PNG lands on Linux GTK clipboard (Wayland/X11) even if WebKitGTK
+      // rejects Promise-valued ClipboardItem or expires the async gesture token.
+      return Promise.resolve(writePromise)
+        .then(function (val) {
+          if (cleanedBlobPromise) {
+            cleanedBlobPromise
+              .then(function (blob) {
+                if (watermarkWasRemoved && blob) {
+                  return copyBlobToNativeClipboard(blob);
+                }
+              })
+              .catch(function () {});
+          }
+          return val;
+        })
+        .catch(function (err) {
+          if (!cleanedBlobPromise) return origClipboardWrite(items);
+          return cleanedBlobPromise.then(function (blob) {
+            return copyBlobToNativeClipboard(blob).then(function (nativeOk) {
+              if (nativeOk) return;
+              return origClipboardWrite(items).catch(function () {
+                throw err;
+              });
+            });
+          });
+        });
     };
     clipboardRef.write = hookedClipboardWrite;
   }
 
-  // --- Hook 2: window.fetch (Gemini native Download full-size & image fetch) ---
+  // --- Hook 2: window.fetch (Gemini native Download full-size & Copy image fetch) ---
   const origFetch = window.fetch ? window.fetch.bind(window) : null;
   let hookedFetch = null;
 
@@ -720,7 +839,7 @@
     hookedFetch = async function gdWatermarkFetch(input, init) {
       if (
         !config.extWatermarkRemover ||
-        !config.extWatermarkCleanDownload ||
+        (!config.extWatermarkCleanDownload && !config.extWatermarkCleanCopy) ||
         (init && init._gdWmBypass === true)
       ) {
         return origFetch(input, init);
@@ -733,8 +852,12 @@
         return origFetch(input, init);
       }
 
-      const shouldClean = asset.isDownload || Date.now() <= recentDownloadIntentUntil;
-      if (!shouldClean) {
+      const now = Date.now();
+      const wantDownload =
+        config.extWatermarkCleanDownload &&
+        (asset.isDownload || now <= recentDownloadIntentUntil);
+      const wantCopy = config.extWatermarkCleanCopy && now <= recentCopyIntentUntil;
+      if (!wantDownload && !wantCopy) {
         return origFetch(input, init);
       }
 
@@ -764,6 +887,10 @@
             statusText: response.statusText,
             headers: response.headers,
           });
+        }
+        // If triggered by Copy on Linux, also ensure cleaned PNG is mirrored to native GTK clipboard
+        if (wantCopy && !wantDownload) {
+          copyBlobToNativeClipboard(result.blob).catch(function () {});
         }
         const headers = new Headers(response.headers);
         if (result.blob.type) headers.set("content-type", result.blob.type);
@@ -852,8 +979,9 @@
   let previewBusy = false;
   let isScrolling = false;
   let scrollResetTimer = null;
+  let scrollListenersBound = false;
   const previewQueue = [];
-  const createdObjectUrls = [];
+  const createdObjectUrls = []; // Array<{ img: HTMLImageElement, url: string }>
 
   function onScrollActivity() {
     isScrolling = true;
@@ -863,11 +991,37 @@
       drainPreviewQueue();
     }, 350);
   }
-  window.addEventListener("wheel", onScrollActivity, { passive: true, capture: true });
-  window.addEventListener("scroll", onScrollActivity, { passive: true, capture: true });
+
+  function setScrollListeners(active) {
+    if (active && !scrollListenersBound) {
+      window.addEventListener("wheel", onScrollActivity, { passive: true, capture: true });
+      window.addEventListener("scroll", onScrollActivity, { passive: true, capture: true });
+      scrollListenersBound = true;
+    } else if (!active && scrollListenersBound) {
+      window.removeEventListener("wheel", onScrollActivity, true);
+      window.removeEventListener("scroll", onScrollActivity, true);
+      scrollListenersBound = false;
+      isScrolling = false;
+      if (scrollResetTimer) {
+        clearTimeout(scrollResetTimer);
+        scrollResetTimer = null;
+      }
+    }
+  }
+
+  function pruneDetachedPreviewUrls() {
+    for (let i = createdObjectUrls.length - 1; i >= 0; i--) {
+      const entry = createdObjectUrls[i];
+      if (!entry.img || !entry.img.isConnected) {
+        URL.revokeObjectURL(entry.url);
+        createdObjectUrls.splice(i, 1);
+      }
+    }
+  }
 
   function enqueueEligiblePreviews() {
     if (!config.extWatermarkRemover || !config.extWatermarkCleanPreview || !document.body) return;
+    pruneDetachedPreviewUrls();
     const imgs = document.querySelectorAll("img");
     for (let i = 0; i < imgs.length; i++) {
       const img = imgs[i];
@@ -910,7 +1064,7 @@
       .then(function (res) {
         if (res.removed && img.isConnected && config.extWatermarkRemover && config.extWatermarkCleanPreview) {
           const objUrl = URL.createObjectURL(res.blob);
-          createdObjectUrls.push(objUrl);
+          createdObjectUrls.push({ img: img, url: objUrl });
           img.setAttribute("data-gd-wm-orig-src", origSrc);
           img.setAttribute("data-gd-wm-state", "cleaned");
           img.src = objUrl;
@@ -931,25 +1085,27 @@
 
   function restorePreviews() {
     previewQueue.length = 0;
-    if (!document.body) return;
-    const imgs = document.querySelectorAll("img[data-gd-wm-orig-src]");
-    for (let i = 0; i < imgs.length; i++) {
-      const orig = imgs[i].getAttribute("data-gd-wm-orig-src");
-      if (orig) imgs[i].src = orig;
-      imgs[i].removeAttribute("data-gd-wm-orig-src");
-      imgs[i].removeAttribute("data-gd-wm-state");
-    }
-    const tagged = document.querySelectorAll("img[data-gd-wm-state]");
-    for (let j = 0; j < tagged.length; j++) {
-      tagged[j].removeAttribute("data-gd-wm-state");
+    if (document.body) {
+      const imgs = document.querySelectorAll("img[data-gd-wm-orig-src]");
+      for (let i = 0; i < imgs.length; i++) {
+        const orig = imgs[i].getAttribute("data-gd-wm-orig-src");
+        if (orig) imgs[i].src = orig;
+        imgs[i].removeAttribute("data-gd-wm-orig-src");
+        imgs[i].removeAttribute("data-gd-wm-state");
+      }
+      const tagged = document.querySelectorAll("img[data-gd-wm-state]");
+      for (let j = 0; j < tagged.length; j++) {
+        tagged[j].removeAttribute("data-gd-wm-state");
+      }
     }
     while (createdObjectUrls.length > 0) {
-      URL.revokeObjectURL(createdObjectUrls.pop());
+      URL.revokeObjectURL(createdObjectUrls.pop().url);
     }
   }
 
   function syncPreviewObserver() {
     if (config.extWatermarkRemover && config.extWatermarkCleanPreview) {
+      setScrollListeners(true);
       if (!previewObserver && document.body) {
         previewObserver = new MutationObserver(function () {
           if (previewTimer) return;
@@ -962,6 +1118,7 @@
       }
       enqueueEligiblePreviews();
     } else {
+      setScrollListeners(false);
       if (previewObserver) {
         previewObserver.disconnect();
         previewObserver = null;
@@ -970,7 +1127,9 @@
         clearTimeout(previewTimer);
         previewTimer = null;
       }
-      restorePreviews();
+      if (createdObjectUrls.length > 0 || previewQueue.length > 0) {
+        restorePreviews();
+      }
     }
   }
 
@@ -988,8 +1147,7 @@
 
   window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__ = function () {
     document.removeEventListener("click", onUserActionIntent, true);
-    window.removeEventListener("wheel", onScrollActivity, true);
-    window.removeEventListener("scroll", onScrollActivity, true);
+    setScrollListeners(false);
     if (clipboardRef && hookedClipboardWrite && clipboardRef.write === hookedClipboardWrite) {
       clipboardRef.write = origClipboardWrite;
     }
@@ -1006,10 +1164,6 @@
     if (previewTimer) {
       clearTimeout(previewTimer);
       previewTimer = null;
-    }
-    if (scrollResetTimer) {
-      clearTimeout(scrollResetTimer);
-      scrollResetTimer = null;
     }
     window.__GEMINI_DESKTOP_WATERMARK_INSTALLED__ = false;
   };

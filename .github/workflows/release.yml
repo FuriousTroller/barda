@@ -53,7 +53,7 @@ jobs:
           cp icons/icon.png release-stage/gemini-desktop.png
           cp install-linux.sh README.md LICENSE THIRD_PARTY_LICENSES.md release-stage/
           chmod +x release-stage/install-linux.sh
-          tar -czf gemini-desktop-rust-${{ matrix.target_name }}.tar.gz -C release-stage .
+          tar -czf gemini-debloated-${{ matrix.target_name }}.tar.gz -C release-stage .
 
       - name: Package Windows archive
         if: runner.os == 'Windows'
@@ -62,29 +62,45 @@ jobs:
           New-Item -ItemType Directory -Force release-stage | Out-Null
           Copy-Item target/release/gemini-desktop.exe release-stage/
           Copy-Item README.md, LICENSE, THIRD_PARTY_LICENSES.md release-stage/
-          Compress-Archive -Path release-stage/* -DestinationPath gemini-desktop-rust-${{ matrix.target_name }}.zip
+          Compress-Archive -Path release-stage/* -DestinationPath gemini-debloated-${{ matrix.target_name }}.zip
 
       - name: Upload release artifact
         uses: actions/upload-artifact@v4
         with:
-          name: gemini-desktop-rust-${{ matrix.target_name }}
+          name: gemini-debloated-${{ matrix.target_name }}
           path: |
-            gemini-desktop-rust-*.tar.gz
-            gemini-desktop-rust-*.zip
+            gemini-debloated-*.tar.gz
+            gemini-debloated-*.zip
 
   publish-release:
     if: startsWith(github.ref, 'refs/tags/v')
     needs: build
     runs-on: ubuntu-latest
     steps:
+      - uses: actions/checkout@v4
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
           path: artifacts
           merge-multiple: true
 
+      - name: Extract release notes from CHANGELOG.md
+        run: |
+          TAG="${GITHUB_REF_NAME#v}"
+          awk -v hdr="## [${TAG}]" '
+            index($0, hdr) == 1 { found=1; next }
+            found && index($0, "## [") == 1 { exit }
+            found { print }
+          ' CHANGELOG.md > release-notes.md
+          if [ ! -s release-notes.md ]; then
+            echo "Release ${GITHUB_REF_NAME}" > release-notes.md
+          fi
+
       - name: Create GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          generate_release_notes: true
+          name: "Gemini Debloated ${{ github.ref_name }}"
+          body_path: release-notes.md
+          generate_release_notes: false
           files: artifacts/*

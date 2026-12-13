@@ -24,7 +24,6 @@
     theme: "system",
     customBg: "", // optional "#rrggbb" override
     glassyEffect: true, // frosted glassmorphism on menus, prompt pill, popups & modal
-    bgOpacity: 82, // 40..100 %
     glassBlur: 16, // 4..28 px
     chatWidth: 760, // 760..1600 px, or 1640 === 100% Full
     matchInputWidth: true,
@@ -33,8 +32,6 @@
     // Anti-Lag settings (shared with inject/anti_lag.js)
     focusMode: true,
     keepLastTurns: 6,
-    cssContainment: true,
-    lazyImages: true,
     reducedMotionStreaming: true,
     // Privacy, Telemetry & UI Clutter Debloat (shared with inject/debloat_telemetry.js)
     blockClearcutLogs: true,
@@ -380,9 +377,6 @@
     if (typeof raw.glassyEffect === "boolean") {
       out.glassyEffect = raw.glassyEffect;
     }
-    if (typeof raw.bgOpacity === "number" && Number.isFinite(raw.bgOpacity)) {
-      out.bgOpacity = Math.max(40, Math.min(100, Math.round(raw.bgOpacity)));
-    }
     if (typeof raw.glassBlur === "number" && Number.isFinite(raw.glassBlur)) {
       out.glassBlur = Math.max(4, Math.min(28, Math.round(raw.glassBlur)));
     }
@@ -398,8 +392,6 @@
     if (typeof raw.keepLastTurns === "number" && Number.isFinite(raw.keepLastTurns)) {
       out.keepLastTurns = Math.max(2, Math.min(50, Math.round(raw.keepLastTurns)));
     }
-    if (typeof raw.cssContainment === "boolean") out.cssContainment = raw.cssContainment;
-    if (typeof raw.lazyImages === "boolean") out.lazyImages = raw.lazyImages;
     if (typeof raw.reducedMotionStreaming === "boolean") {
       out.reducedMotionStreaming = raw.reducedMotionStreaming;
     }
@@ -521,7 +513,7 @@
     const isGlass = resolved.isGlass;
     const widthCss = getChatWidthCssValue();
     const isWide = prefs.chatWidth > 760;
-    const opacityAlpha = prefs.bgOpacity / 100;
+    const opacityAlpha = 0.82;
     const blurPx = prefs.glassBlur;
 
     let css =
@@ -803,6 +795,7 @@
           --gm3-sys-color-surface-container: ${surfaceMid} !important;
           --gm3-sys-color-surface-container-low: ${surfaceLow} !important;
           --gm3-sys-color-surface-container-high: ${surfaceHigh} !important;
+          --gm3-sys-color-surface-container-highest: ${surfaceHigh} !important;
           --gm3-sys-color-on-surface: ${c.text} !important;
           --gm3-sys-color-on-surface-variant: ${c.muted} !important;
           --gm3-sys-color-primary: ${c.accent} !important;
@@ -907,67 +900,6 @@
           box-shadow: ${glassOn ? glassRim : "0 4px 20px rgba(0, 0, 0, 0.28)"} !important;
         }
 
-        /* Theme ALL floating menus & dialogs (Settings menu, Model Switcher <gem-menu>, Popovers, Context menus) */
-        gem-menu,
-        .popover-menu gem-menu,
-        .cdk-overlay-container .mat-mdc-menu-panel,
-        .cdk-overlay-container .mdc-menu-surface,
-        .cdk-overlay-container .mat-mdc-select-panel,
-        .cdk-overlay-container .mat-mdc-dialog-surface,
-        .cdk-overlay-container .mdc-dialog__surface,
-        .cdk-overlay-container [role="menu"],
-        .cdk-overlay-container [role="listbox"],
-        .cdk-overlay-container .gds-mode-switch-menu,
-        .cdk-overlay-container .gds-menu-panel,
-        .cdk-overlay-container .bard-mode-list-container,
-        .cdk-overlay-container [class*="mode-switch"],
-        .cdk-overlay-container [class*="menu-panel"],
-        .cdk-overlay-container [class*="popover"],
-        .cdk-overlay-container .mat-mdc-card {
-          background-color: ${menuSurfaceColor} !important;
-          color: ${c.text} !important;
-          border: 1px solid ${c.border} !important;
-          box-shadow: ${glassOn ? glassRim : "0 12px 32px rgba(0, 0, 0, 0.42)"} !important;
-        }
-
-        gem-menu-item,
-        gem-menu-item-content {
-          color: ${c.text} !important;
-        }
-
-        gem-menu-item:hover,
-        gem-menu-item-content:hover {
-          background-color: ${c.isLight ? "rgba(31, 31, 31, 0.06)" : "rgba(255, 255, 255, 0.08)"} !important;
-        }
-
-        /* Keep inner list/content wrappers transparent so they never mask the frosted glass panel */
-        .cdk-overlay-container .mat-mdc-menu-content,
-        .cdk-overlay-container .mat-mdc-menu-content > *,
-        .cdk-overlay-container .mat-mdc-nav-list,
-        .cdk-overlay-container .mat-mdc-list-base,
-        .cdk-overlay-container .mdc-list,
-        .cdk-overlay-container .mat-mdc-menu-panel > div,
-        .cdk-overlay-container .mat-mdc-menu-panel [class*="container"],
-        .cdk-overlay-container .mat-mdc-menu-panel [class*="content"],
-        .cdk-overlay-container .mat-mdc-menu-panel [class*="list"],
-        .cdk-overlay-container .gds-mode-switch-menu > div,
-        .cdk-overlay-container .bard-mode-list-container > div {
-          background-color: transparent !important;
-          color: ${c.text} !important;
-        }
-
-        .cdk-overlay-container .mat-mdc-menu-item,
-        .cdk-overlay-container [role="menuitem"],
-        .cdk-overlay-container [role="menuitemradio"] {
-          color: ${c.text} !important;
-        }
-
-        .cdk-overlay-container .mat-mdc-menu-item:hover,
-        .cdk-overlay-container [role="menuitem"]:hover,
-        .cdk-overlay-container [role="menuitemradio"]:hover {
-          background-color: ${c.isLight ? "rgba(31, 31, 31, 0.06)" : "rgba(255, 255, 255, 0.08)"} !important;
-        }
-
         .user-query-bubble-with-background {
           background-color: ${glassOn ? hexToRgba(c.userBubble, c.isLight ? 0.85 : 0.78) : c.userBubble} !important;
           color: ${c.text} !important;
@@ -1044,52 +976,178 @@
       }
     }
 
-    /* Apply Glassmorphism frosted blur to menus, model selector (<gem-menu>), prompt pill & dialogs when enabled */
-    if (glassOn) {
+    const scrollToBottomBtnSelectors = [
+      "button.scroll-to-bottom-button",
+      ".scroll-to-bottom-button:not(:has(button))",
+      ".scroll-to-bottom-button button",
+      "scroll-to-bottom button",
+      'main [class*="scroll"][class*="bottom"] button',
+      "main button.mat-mdc-mini-fab",
+      "main button.mdc-fab",
+      'main button[aria-label*="scroll" i]',
+      'main button[aria-label*="bottom" i]',
+      'main button[aria-label*="cuộn" i]',
+      'main button:has(mat-icon[fonticon="arrow_downward"])',
+      'main button:has(mat-icon[data-mat-icon-name="arrow_downward"])',
+      'main button:has(.google-symbols[data-mat-icon-name="arrow_downward"])',
+    ].join(",\n        ");
+
+    /* Unified floating menus, model selector (<gem-menu>), dialogs, snackbar & scroll-to-bottom FAB */
+    if (resolved.isOverride || glassOn) {
+      const hoverBg = c.isLight ? "rgba(31, 31, 31, 0.06)" : "rgba(255, 255, 255, 0.08)";
+      const scrollBtnBg = glassOn ? pillSurfaceColor : menuSurfaceColor;
       css += `
-        input-area-v2,
+        ${scrollToBottomBtnSelectors} {
+          background-color: ${scrollBtnBg} !important;
+          color: ${c.text} !important;
+          border: 1px solid ${c.border} !important;
+          box-shadow: ${glassOn ? glassRim : "0 4px 14px rgba(0, 0, 0, 0.32)"} !important;
+          --mdc-fab-small-container-color: ${scrollBtnBg} !important;
+          --mdc-fab-container-color: ${scrollBtnBg} !important;
+          --gm3-fab-container-color: ${scrollBtnBg} !important;
+          --mat-fab-small-foreground-color: ${c.text} !important;
+          --mat-fab-foreground-color: ${c.text} !important;
+          --mdc-icon-button-icon-color: ${c.text} !important;
+        }
+
+        ${scrollToBottomBtnSelectors.replace(/,\n\s+/g, " mat-icon,\n        ")} mat-icon,
+        ${scrollToBottomBtnSelectors.replace(/,\n\s+/g, " .google-symbols,\n        ")} .google-symbols,
+        ${scrollToBottomBtnSelectors.replace(/,\n\s+/g, " svg,\n        ")} svg {
+          color: ${c.text} !important;
+          fill: currentColor;
+        }
+
         gem-menu,
-        .popover-menu gem-menu,
         .cdk-overlay-container .mat-mdc-menu-panel,
         .cdk-overlay-container .mdc-menu-surface,
         .cdk-overlay-container .mat-mdc-select-panel,
         .cdk-overlay-container .mat-mdc-dialog-surface,
         .cdk-overlay-container .mdc-dialog__surface,
-        .cdk-overlay-container [role="menu"],
-        .cdk-overlay-container [role="listbox"],
         .cdk-overlay-container .gds-mode-switch-menu,
         .cdk-overlay-container .gds-menu-panel,
         .cdk-overlay-container .bard-mode-list-container,
-        .cdk-overlay-container [class*="mode-switch"],
-        .cdk-overlay-container [class*="menu-panel"],
-        .cdk-overlay-container [class*="popover"],
         .cdk-overlay-container .mat-mdc-card {
+          background-color: ${menuSurfaceColor} !important;
+          color: ${c.text} !important;
+          border: 1px solid ${c.border} !important;
+          box-shadow: ${glassOn ? glassRim : "0 12px 32px rgba(0, 0, 0, 0.42)"} !important;
+          --mat-menu-item-label-text-color: ${c.text} !important;
+          --mat-menu-item-icon-color: ${c.text} !important;
+          --mat-menu-item-hover-state-layer-color: ${hoverBg} !important;
+          --gm3-menu-container-color: ${menuSurfaceColor} !important;
+          --gm3-menu-list-item-label-text-color: ${c.text} !important;
+          --gm3-menu-list-item-leading-icon-color: ${c.text} !important;
+          --gm3-menu-list-item-trailing-icon-color: ${c.muted} !important;
+          --mdc-list-list-item-label-text-color: ${c.text} !important;
+          --mdc-list-list-item-leading-icon-color: ${c.text} !important;
+          --gem-sys-color--on-surface: ${c.text} !important;
+          --gem-sys-color--on-surface-variant: ${c.muted} !important;
+          --gm3-sys-color-on-surface: ${c.text} !important;
+          --gm3-sys-color-on-surface-variant: ${c.muted} !important;
+        }
+
+        .cdk-overlay-container .mat-mdc-menu-content,
+        .cdk-overlay-container .mat-mdc-menu-content > *,
+        .cdk-overlay-container .mat-mdc-nav-list,
+        .cdk-overlay-container .mat-mdc-list-base,
+        .cdk-overlay-container .mdc-list,
+        .cdk-overlay-container .mat-mdc-menu-panel > div,
+        .cdk-overlay-container .gds-mode-switch-menu > div,
+        .cdk-overlay-container .bard-mode-list-container > div {
+          background-color: transparent !important;
+          color: ${c.text} !important;
+        }
+
+        gem-menu-item,
+        gem-menu-item-content,
+        gem-menu-item mat-icon,
+        gem-menu-item .mat-icon,
+        gem-menu-item .google-symbols,
+        gem-menu-item svg,
+        gem-menu-item [class*="title"],
+        gem-menu-item [class*="label"],
+        .cdk-overlay-container .mat-mdc-menu-item,
+        .cdk-overlay-container .mat-mdc-menu-item-text,
+        .cdk-overlay-container .mat-mdc-menu-item span,
+        .cdk-overlay-container .mat-mdc-menu-item mat-icon,
+        .cdk-overlay-container .mat-mdc-menu-item .mat-icon,
+        .cdk-overlay-container .mat-mdc-menu-item .google-symbols,
+        .cdk-overlay-container .mat-mdc-menu-item .material-symbols-outlined,
+        .cdk-overlay-container .mat-mdc-menu-item svg,
+        .cdk-overlay-container [role="menuitem"],
+        .cdk-overlay-container [role="menuitem"] span,
+        .cdk-overlay-container [role="menuitem"] mat-icon,
+        .cdk-overlay-container [role="menuitem"] .mat-icon,
+        .cdk-overlay-container [role="menuitem"] .google-symbols,
+        .cdk-overlay-container [role="menuitem"] .material-symbols-outlined,
+        .cdk-overlay-container [role="menuitem"] svg,
+        .cdk-overlay-container [role="menuitemradio"],
+        .cdk-overlay-container [role="menuitemradio"] span,
+        .cdk-overlay-container [role="menuitemradio"] mat-icon,
+        .cdk-overlay-container [role="menuitemradio"] svg,
+        .cdk-overlay-container [role="menu"] button,
+        .cdk-overlay-container [role="menu"] button span,
+        .cdk-overlay-container [role="menu"] button mat-icon,
+        .cdk-overlay-container [role="menu"] button .google-symbols,
+        .cdk-overlay-container [role="menu"] button svg,
+        .cdk-overlay-container [role="menu"] a,
+        .cdk-overlay-container [role="menu"] a span,
+        .cdk-overlay-container [role="menu"] a mat-icon,
+        .cdk-overlay-container [role="menu"] a .google-symbols,
+        .cdk-overlay-container [role="menu"] a svg,
+        .cdk-overlay-container .mat-mdc-menu-panel mat-icon,
+        .cdk-overlay-container .mat-mdc-menu-panel .mat-icon,
+        .cdk-overlay-container .mat-mdc-menu-panel .google-symbols,
+        .cdk-overlay-container .mat-mdc-menu-panel .material-symbols-outlined {
+          color: ${c.text} !important;
+        }
+
+        gem-menu-item:hover,
+        gem-menu-item-content:hover,
+        .cdk-overlay-container .mat-mdc-menu-item:hover,
+        .cdk-overlay-container [role="menuitem"]:hover,
+        .cdk-overlay-container [role="menuitemradio"]:hover {
+          background-color: ${hoverBg} !important;
+        }
+
+        .mat-mdc-snack-bar-container .mdc-snackbar__surface,
+        .mdc-snackbar__surface {
+          background-color: ${menuSurfaceColor} !important;
+          color: ${c.text} !important;
+          border: 1px solid ${c.border} !important;
+          --mdc-snackbar-container-color: ${menuSurfaceColor} !important;
+          --mdc-snackbar-supporting-text-color: ${c.text} !important;
+          --mat-snack-bar-button-color: ${c.accent} !important;
+        }
+
+        .mat-mdc-snack-bar-container .mdc-snackbar__label,
+        .mat-mdc-snack-bar-container button,
+        .mat-mdc-snack-bar-container mat-icon,
+        .mat-mdc-snack-bar-container svg {
+          color: ${c.text} !important;
+        }
+      `;
+    }
+
+    /* Single-layer Glassmorphism frosted blur (avoids double-nested blur shader passes on WebKitGTK GPU) */
+    if (glassOn) {
+      css += `
+        input-area-v2,
+        ${scrollToBottomBtnSelectors},
+        gem-menu,
+        .cdk-overlay-container .mat-mdc-menu-panel,
+        .cdk-overlay-container .mat-mdc-select-panel,
+        .cdk-overlay-container .mat-mdc-dialog-surface,
+        .cdk-overlay-container .mdc-dialog__surface,
+        .cdk-overlay-container .gds-mode-switch-menu,
+        .cdk-overlay-container .bard-mode-list-container {
           backdrop-filter: blur(${blurPx}px) saturate(145%) !important;
           -webkit-backdrop-filter: blur(${blurPx}px) saturate(145%) !important;
         }
       `;
 
       if (!resolved.isOverride) {
-        // Also apply subtle frosted glass surface when using System default + Glassy Effect ON
         css += `
-          gem-menu,
-          .popover-menu gem-menu,
-          .cdk-overlay-container .mat-mdc-menu-panel,
-          .cdk-overlay-container .mdc-menu-surface,
-          .cdk-overlay-container .mat-mdc-select-panel,
-          .cdk-overlay-container .mat-mdc-dialog-surface,
-          .cdk-overlay-container [role="menu"],
-          .cdk-overlay-container .gds-mode-switch-menu,
-          .cdk-overlay-container .bard-mode-list-container {
-            background-color: ${menuSurfaceColor} !important;
-            border: 1px solid ${c.border} !important;
-            box-shadow: ${glassRim} !important;
-          }
-
-          .cdk-overlay-container .mat-mdc-menu-content {
-            background-color: transparent !important;
-          }
-
           input-area-v2 {
             background-color: ${pillSurfaceColor} !important;
             border: 1px solid ${c.border} !important;
@@ -1125,8 +1183,6 @@
       window.__GEMINI_DESKTOP_ANTILAG__.updateConfig({
         focusMode: prefs.focusMode,
         keepLastTurns: prefs.keepLastTurns,
-        cssContainment: prefs.cssContainment,
-        lazyImages: prefs.lazyImages,
         reducedMotionStreaming: prefs.reducedMotionStreaming,
       });
     }
@@ -1174,9 +1230,44 @@
     applyExtensions();
   }
 
+  const THEME_KEYS = new Set([
+    "theme",
+    "customBg",
+    "glassyEffect",
+    "glassBlur",
+    "chatWidth",
+    "matchInputWidth",
+    "fontSize",
+    "fontFamily",
+    "hideUpgradeUltra",
+  ]);
+  const ANTILAG_KEYS = new Set(["focusMode", "keepLastTurns", "reducedMotionStreaming"]);
+  const TELEMETRY_KEYS = new Set([
+    "blockClearcutLogs",
+    "blockGen204Pings",
+    "blockAnalyticsAds",
+    "blockCrashCspReports",
+    "blockLinkPings",
+    "blockOgsWidget",
+    "hideUpgradeUltra",
+    "hideAvatarMenu",
+    "hideFeedbackMenu",
+    "hideHelpMenu",
+  ]);
+  const EXTENSION_KEYS = new Set([
+    "extWatermarkRemover",
+    "extWatermarkCleanDownload",
+    "extWatermarkCleanCopy",
+    "extWatermarkCleanPreview",
+  ]);
+
   function updatePref(patch) {
     prefs = sanitizePrefs(Object.assign({}, prefs, patch));
-    applyAll();
+    const keys = Object.keys(patch || {});
+    if (keys.some(function (k) { return THEME_KEYS.has(k); })) applyThemeAndLayout();
+    if (keys.some(function (k) { return ANTILAG_KEYS.has(k); })) applyAntiLag();
+    if (keys.some(function (k) { return TELEMETRY_KEYS.has(k); })) applyTelemetry();
+    if (keys.some(function (k) { return EXTENSION_KEYS.has(k); })) applyExtensions();
     persistPrefs();
   }
 
@@ -1694,16 +1785,288 @@
     parent.insertBefore(btn, anchor);
   }
 
+  const SNACKBAR_FILES_BTN_ID = "gd-snackbar-open-files-btn";
+  let lastDownloadInfo = null;
+  let downloadToastWatchUntil = 0;
+
+  function onPotentialDownloadClick(ev) {
+    const t = ev.target;
+    if (!t || typeof t.closest !== "function") return;
+    const btn = t.closest('button, [role="button"], [role="menuitem"], gem-menu-item, a[download]');
+    if (!btn) return;
+    const lbl = (
+      (btn.getAttribute("aria-label") || "") +
+      " " +
+      (btn.getAttribute("title") || "") +
+      " " +
+      (btn.textContent || "")
+    ).toLowerCase();
+    if (btn.hasAttribute("download") || lbl.includes("download") || lbl.includes("tải")) {
+      downloadToastWatchUntil = Date.now() + 12000;
+    }
+  }
+  document.addEventListener("click", onPotentialDownloadClick, true);
+
+  function createFolderIconSvg(size) {
+    const px = String(size || 16);
+    const svgNS = "http://www.w3.org/2000/svg";
+    const svg = document.createElementNS(svgNS, "svg");
+    svg.setAttribute("width", px);
+    svg.setAttribute("height", px);
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.8");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.style.flexShrink = "0";
+
+    const path = document.createElementNS(svgNS, "path");
+    path.setAttribute(
+      "d",
+      "M3 7a2 2 0 0 1 2-2h4.6a2 2 0 0 1 1.4.58l1.42 1.42a2 2 0 0 0 1.41.58H19a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z"
+    );
+    svg.appendChild(path);
+    return svg;
+  }
+
+  function revealLastDownloadInFiles() {
+    const invoke = getTauriInvoke();
+    if (typeof invoke === "function") {
+      invoke("reveal_last_download").catch(function () {});
+    }
+  }
+
+  function isDownloadToastText(rawText) {
+    const t = String(rawText || "").replace(/\s+/g, " ").trim().toLowerCase();
+    if (!t || t.length > 48) return false;
+    return (
+      t === "image downloaded" ||
+      t === "downloaded" ||
+      t.includes("image downloaded") ||
+      t.includes("đã tải xuống") ||
+      t.includes("đã tải hình") ||
+      t.includes("đã tải ảnh")
+    );
+  }
+
+  function findSnackbarCloseButton(container) {
+    const buttons = container.querySelectorAll("button");
+    if (!buttons || buttons.length === 0) return null;
+    for (let i = buttons.length - 1; i >= 0; i--) {
+      const b = buttons[i];
+      if (b.id === SNACKBAR_FILES_BTN_ID) continue;
+      const aria = (
+        (b.getAttribute("aria-label") || "") +
+        " " +
+        (b.getAttribute("title") || "") +
+        " " +
+        (b.textContent || "")
+      ).toLowerCase();
+      if (
+        aria.includes("close") ||
+        aria.includes("dismiss") ||
+        aria.includes("đóng") ||
+        aria.includes("×") ||
+        b.querySelector('mat-icon[fonticon="close"], mat-icon[data-mat-icon-name="close"], svg')
+      ) {
+        return b;
+      }
+    }
+    for (let j = buttons.length - 1; j >= 0; j--) {
+      if (buttons[j].id !== SNACKBAR_FILES_BTN_ID) return buttons[j];
+    }
+    return null;
+  }
+
+  function findDownloadPopupContainers() {
+    if (!document.body) return [];
+    const found = [];
+    const seen = new Set();
+
+    // Fast TreeWalker over shell/overlay text nodes (skips long chat turns & our own Shadow host)
+    const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT, {
+      acceptNode: function (node) {
+        const p = node.parentElement;
+        if (!p) return NodeFilter.FILTER_REJECT;
+        if (
+          p.id === HOST_ID ||
+          p.tagName === "SCRIPT" ||
+          p.tagName === "STYLE" ||
+          p.closest("conversation-container, infinite-scroller, #" + HOST_ID)
+        ) {
+          return NodeFilter.FILTER_REJECT;
+        }
+        return isDownloadToastText(node.nodeValue)
+          ? NodeFilter.FILTER_ACCEPT
+          : NodeFilter.FILTER_SKIP;
+      },
+    });
+
+    let textNode;
+    while ((textNode = walker.nextNode())) {
+      let cur = textNode.parentElement;
+      for (let depth = 0; cur && cur !== document.body && depth < 6; depth++) {
+        const rect = cur.getBoundingClientRect();
+        if (
+          rect.width >= 140 &&
+          rect.width <= 760 &&
+          rect.height >= 32 &&
+          rect.height <= 120 &&
+          findSnackbarCloseButton(cur)
+        ) {
+          if (!seen.has(cur)) {
+            seen.add(cur);
+            found.push(cur);
+          }
+          break;
+        }
+        cur = cur.parentElement;
+      }
+    }
+
+    return found;
+  }
+
+  function enhanceDownloadSnackbars() {
+    const popups = findDownloadPopupContainers();
+    const tooltip = lastDownloadInfo
+      ? "Open in Files: " + lastDownloadInfo.fileName
+      : "Open in Files (Downloads)";
+
+    for (let i = 0; i < popups.length; i++) {
+      const el = popups[i];
+      const existing = el.querySelector("#" + SNACKBAR_FILES_BTN_ID);
+      if (existing) {
+        existing.title = tooltip;
+        existing.setAttribute("aria-label", tooltip);
+        continue;
+      }
+
+      const closeBtn = findSnackbarCloseButton(el);
+      if (!closeBtn || !closeBtn.parentElement) continue;
+
+      const cs = getComputedStyle(closeBtn);
+      const closeRect = closeBtn.getBoundingClientRect();
+      const sizePx = Math.max(28, Math.min(44, Math.round(closeRect.height || parseFloat(cs.height) || 34)));
+      const btnSize = sizePx + "px";
+      const hasBorder = cs.borderStyle && cs.borderStyle !== "none" && parseFloat(cs.borderWidth) > 0;
+      const btnBorder = hasBorder ? cs.border : "1px solid currentColor";
+
+      const openBtn = h(
+        "button",
+        {
+          id: SNACKBAR_FILES_BTN_ID,
+          type: "button",
+          title: tooltip,
+          "aria-label": tooltip,
+          "data-gd-ui": "1",
+          style: {
+            display: "inline-flex",
+            alignItems: "center",
+            justifyContent: "center",
+            width: btnSize,
+            height: btnSize,
+            minWidth: btnSize,
+            minHeight: btnSize,
+            padding: "0",
+            borderRadius: "9999px",
+            border: btnBorder,
+            background: cs.backgroundColor || "transparent",
+            color: cs.color || "inherit",
+            cursor: "pointer",
+            flexShrink: "0",
+            opacity: "0.9",
+            boxSizing: "border-box",
+            transition: "transform 100ms ease, opacity 120ms ease",
+          },
+          onMouseenter: function () {
+            openBtn.style.opacity = "1";
+          },
+          onMouseleave: function () {
+            openBtn.style.opacity = "0.9";
+          },
+          onClick: function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            revealLastDownloadInFiles();
+          },
+        },
+        [createFolderIconSvg(Math.round(sizePx * 0.48))]
+      );
+
+      const parent = closeBtn.parentElement;
+      if (cs.position === "absolute") {
+        const rightPx = parseFloat(cs.right);
+        openBtn.style.position = "absolute";
+        openBtn.style.top = cs.top;
+        openBtn.style.transform = cs.transform;
+        openBtn.style.right = (Number.isFinite(rightPx) ? rightPx : 12) + sizePx + 8 + "px";
+        parent.insertBefore(openBtn, closeBtn);
+      } else {
+        const parentStyle = getComputedStyle(parent);
+        if (parentStyle.display !== "flex" && parentStyle.display !== "inline-flex") {
+          parent.style.display = "inline-flex";
+          parent.style.alignItems = "center";
+        }
+        // Pin folder button tightly next to X even if parent uses justify-content: space-between
+        openBtn.style.marginLeft = "auto";
+        openBtn.style.marginRight = "8px";
+        closeBtn.style.marginLeft = "0";
+        parent.insertBefore(openBtn, closeBtn);
+      }
+    }
+
+    return popups.length > 0;
+  }
+
   function startOverlayGuard() {
     if (overlayObserver) overlayObserver.disconnect();
     let menuTimer = null;
-    overlayObserver = new MutationObserver(function () {
+    let sawOverlay = false;
+    let sawShell = false;
+
+    overlayObserver = new MutationObserver(function (mutations) {
+      for (let i = 0; i < mutations.length; i++) {
+        const m = mutations[i];
+        if (m.addedNodes.length === 0 && m.removedNodes.length === 0) continue;
+        const t = m.target;
+        if (!t || t.nodeType !== 1) continue;
+        // Skip high-frequency chat streaming & our own UI mutations
+        if (
+          t.id === HOST_ID ||
+          t.id === RELOAD_BTN_ID ||
+          t.id === SNACKBAR_FILES_BTN_ID ||
+          (t.closest && t.closest("conversation-container, infinite-scroller, #" + HOST_ID))
+        ) {
+          continue;
+        }
+        if (t.classList && t.classList.contains("cdk-overlay-container")) {
+          sawOverlay = true;
+        } else if (t.closest && t.closest(".cdk-overlay-container")) {
+          sawOverlay = true;
+        } else {
+          sawShell = true;
+        }
+      }
+
+      if (!sawOverlay && !sawShell) return;
       if (!menuTimer) {
         menuTimer = setTimeout(function () {
+          const checkOverlay = sawOverlay;
+          const checkShell = sawShell;
+          sawOverlay = false;
+          sawShell = false;
           menuTimer = null;
-          enhanceSettingsMenu();
-          ensureSidebarReloadButton();
-        }, 40);
+
+          if (checkOverlay) enhanceSettingsMenu();
+          if (checkShell && !document.getElementById(RELOAD_BTN_ID)) {
+            ensureSidebarReloadButton();
+          }
+          if (checkOverlay || Date.now() <= downloadToastWatchUntil) {
+            enhanceDownloadSnackbars();
+          }
+        }, 60);
       }
     });
     overlayObserver.observe(document.body || document.documentElement, {
@@ -2873,7 +3236,6 @@
                 theme: DEFAULT_PREFS.theme,
                 customBg: DEFAULT_PREFS.customBg,
                 glassyEffect: DEFAULT_PREFS.glassyEffect,
-                bgOpacity: DEFAULT_PREFS.bgOpacity,
                 glassBlur: DEFAULT_PREFS.glassBlur,
                 chatWidth: DEFAULT_PREFS.chatWidth,
                 matchInputWidth: DEFAULT_PREFS.matchInputWidth,
@@ -2881,8 +3243,6 @@
                 fontFamily: DEFAULT_PREFS.fontFamily,
                 focusMode: DEFAULT_PREFS.focusMode,
                 keepLastTurns: DEFAULT_PREFS.keepLastTurns,
-                cssContainment: DEFAULT_PREFS.cssContainment,
-                lazyImages: DEFAULT_PREFS.lazyImages,
                 reducedMotionStreaming: DEFAULT_PREFS.reducedMotionStreaming,
               });
               syncControlsToUI();
@@ -3473,8 +3833,17 @@
   }
   window.addEventListener("gd-watermark-stats", onWatermarkStats);
 
+  function onDownloadFinished(ev) {
+    if (!ev || !ev.detail) return;
+    lastDownloadInfo = ev.detail;
+    downloadToastWatchUntil = Date.now() + 10000;
+    enhanceDownloadSnackbars();
+  }
+  window.addEventListener("gd-download-finished", onDownloadFinished);
+
   window.__GEMINI_DESKTOP_HUD_CLEANUP__ = function () {
     document.removeEventListener("click", onDocumentClick, true);
+    document.removeEventListener("click", onPotentialDownloadClick, true);
     BLOCKED_HOVER_EVENTS.forEach(function (evtName) {
       document.removeEventListener(evtName, onBlockedThemeHover, true);
     });
@@ -3482,12 +3851,15 @@
     window.removeEventListener("gd-antilag-stats", onAntiLagStats);
     window.removeEventListener("gd-telemetry-stats", onTelemetryStats);
     window.removeEventListener("gd-watermark-stats", onWatermarkStats);
+    window.removeEventListener("gd-download-finished", onDownloadFinished);
     if (overlayObserver) {
       overlayObserver.disconnect();
       overlayObserver = null;
     }
     const oldReload = document.getElementById(RELOAD_BTN_ID);
     if (oldReload && oldReload.parentNode) oldReload.parentNode.removeChild(oldReload);
+    const oldFilesBtn = document.getElementById(SNACKBAR_FILES_BTN_ID);
+    if (oldFilesBtn && oldFilesBtn.parentNode) oldFilesBtn.parentNode.removeChild(oldFilesBtn);
     const oldTelemetryMenu = document.getElementById(TELEMETRY_MENU_ID);
     if (oldTelemetryMenu && oldTelemetryMenu.parentNode) {
       oldTelemetryMenu.parentNode.removeChild(oldTelemetryMenu);
@@ -3514,7 +3886,6 @@
 
   function init() {
     applyAll();
-    ensureHudMounted();
     ensureSidebarReloadButton();
     startOverlayGuard();
     syncFromBackendConfig();

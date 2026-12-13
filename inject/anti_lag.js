@@ -5,6 +5,11 @@
   "use strict";
 
   if (window.self !== window.top) return;
+  if (typeof window.__GEMINI_DESKTOP_ANTILAG_CLEANUP__ === "function") {
+    try {
+      window.__GEMINI_DESKTOP_ANTILAG_CLEANUP__();
+    } catch (_) {}
+  }
   if (window.__GEMINI_DESKTOP_ANTILAG_INSTALLED__) return;
   window.__GEMINI_DESKTOP_ANTILAG_INSTALLED__ = true;
 
@@ -14,8 +19,6 @@
   const HIDDEN_CLASS = "gd-turn-hidden";
 
   const DEFAULTS = {
-    cssContainment: true,
-    lazyImages: true,
     focusMode: true,
     keepLastTurns: 6,
     reducedMotionStreaming: true,
@@ -27,8 +30,13 @@
   let lastBarSignature = "";
   let scheduledTimer = null;
   let scrollIdleTimer = null;
+  let trimMemoryTimer = null;
+  let lastTrimAt = 0;
   let isScrolling = false;
   let rafId = 0;
+  let observer = null;
+  let origPushState = null;
+  let origReplaceState = null;
   let stats = { totalTurns: 0, hiddenTurns: 0, visibleTurns: 0, imageTurns: 0 };
 
   function loadInitialConfig() {
@@ -42,8 +50,6 @@
   function sanitizeConfig(src) {
     const out = Object.assign({}, DEFAULTS);
     if (!src || typeof src !== "object") return out;
-    if (typeof src.cssContainment === "boolean") out.cssContainment = src.cssContainment;
-    if (typeof src.lazyImages === "boolean") out.lazyImages = src.lazyImages;
     if (typeof src.focusMode === "boolean") out.focusMode = src.focusMode;
     if (typeof src.reducedMotionStreaming === "boolean") {
       out.reducedMotionStreaming = src.reducedMotionStreaming;
@@ -96,13 +102,12 @@
       'html[data-gd-reduce-motion="1"] .image-loader-shimmer {',
       "  animation: none !important;",
       "}",
-      /* Disable expensive backdrop-filter blur on image overlay buttons (Edit/Copy/Download/scroll arrow) */
+      /* Disable expensive backdrop-filter blur on image overlay buttons (Edit/Copy/Download) */
       /* which causes severe single-thread compositor stalls over 4K images in WebKitGTK */
       'html[data-gd-reduce-motion="1"] [data-gd-has-img="1"] button,',
       'html[data-gd-reduce-motion="1"] generated-image button,',
       'html[data-gd-reduce-motion="1"] single-image button,',
-      'html[data-gd-reduce-motion="1"] .image-container button,',
-      'html[data-gd-reduce-motion="1"] .scroll-to-bottom-button {',
+      'html[data-gd-reduce-motion="1"] .image-container button {',
       "  backdrop-filter: none !important;",
       "  -webkit-backdrop-filter: none !important;",
       "}",
@@ -170,7 +175,7 @@
   function applyRootFlags() {
     const root = document.documentElement;
     if (!root) return;
-    root.setAttribute("data-gd-containment", config.cssContainment ? "1" : "0");
+    root.setAttribute("data-gd-containment", "1");
     root.setAttribute("data-gd-reduce-motion", config.reducedMotionStreaming ? "1" : "0");
   }
 
@@ -220,7 +225,7 @@
 
       for (let j = 0; j < imgs.length; j++) {
         const img = imgs[j];
-        if (config.lazyImages && !img.complete) {
+        if (!img.complete) {
           if (img.getAttribute("loading") !== "lazy") {
             img.setAttribute("loading", "lazy");
           }
@@ -360,6 +365,36 @@
     bar.appendChild(actions);
   }
 
+  function getInvoke() {
+    return (
+      (window.__TAURI__ && window.__TAURI__.core && window.__TAURI__.core.invoke) ||
+      (window.__TAURI_INTERNALS__ && window.__TAURI_INTERNALS__.invoke) ||
+      null
+    );
+  }
+
+  function scheduleMemoryTrim(delayMs) {
+    if (trimMemoryTimer) clearTimeout(trimMemoryTimer);
+    trimMemoryTimer = setTimeout(function () {
+      trimMemoryTimer = null;
+      const now = Date.now();
+      if (now - lastTrimAt < 5000) return;
+      const invoke = getInvoke();
+      if (!invoke) return;
+      lastTrimAt = now;
+      invoke("trim_webview_memory").catch(function () {});
+    }, delayMs);
+  }
+
+  function onVisibilityChange() {
+    if (document.visibilityState === "hidden") {
+      scheduleMemoryTrim(4000);
+    } else if (trimMemoryTimer) {
+      clearTimeout(trimMemoryTimer);
+      trimMemoryTimer = null;
+    }
+  }
+
   function runPass() {
     if (!document.documentElement) return;
     ensureStyleElement();
@@ -370,6 +405,7 @@
       lastPath = currentPath;
       extraRevealed = 0;
       lastBarSignature = "";
+      scheduleMemoryTrim(1500);
     }
 
     const turns = findConversationTurns();
@@ -452,6 +488,10 @@
     }, 350);
   }
 
+  function onPopState() {
+    schedulePass(220);
+  }
+
   function startObserver() {
     ensureStyleElement();
     applyRootFlags();
@@ -462,7 +502,7 @@
     window.addEventListener("scroll", markScrolling, { passive: true, capture: true });
 
     // Lightweight childList-only observer (no characterData storm!)
-    const observer = new MutationObserver(function (mutations) {
+    observer = new MutationObserver(function (mutations) {
       let relevant = false;
       for (let i = 0; i < mutations.length; i++) {
         const m = mutations[i];
@@ -492,22 +532,57 @@
       subtree: true,
     });
 
-    const origPush = history.pushState;
+    origPushState = history.pushState;
     history.pushState = function () {
-      const res = origPush.apply(this, arguments);
+      const res = origPushState.apply(this, arguments);
       schedulePass(220);
       return res;
     };
-    const origReplace = history.replaceState;
+    origReplaceState = history.replaceState;
     history.replaceState = function () {
-      const res = origReplace.apply(this, arguments);
+      const res = origReplaceState.apply(this, arguments);
       schedulePass(220);
       return res;
     };
-    window.addEventListener("popstate", function () {
-      schedulePass(220);
-    });
+    window.addEventListener("popstate", onPopState);
+    document.addEventListener("visibilitychange", onVisibilityChange);
   }
+
+  window.__GEMINI_DESKTOP_ANTILAG_CLEANUP__ = function () {
+    window.removeEventListener("wheel", markScrolling, true);
+    window.removeEventListener("scroll", markScrolling, true);
+    window.removeEventListener("popstate", onPopState);
+    document.removeEventListener("visibilitychange", onVisibilityChange);
+    if (observer) {
+      observer.disconnect();
+      observer = null;
+    }
+    if (origPushState) {
+      history.pushState = origPushState;
+      origPushState = null;
+    }
+    if (origReplaceState) {
+      history.replaceState = origReplaceState;
+      origReplaceState = null;
+    }
+    if (scheduledTimer) {
+      clearTimeout(scheduledTimer);
+      scheduledTimer = null;
+    }
+    if (scrollIdleTimer) {
+      clearTimeout(scrollIdleTimer);
+      scrollIdleTimer = null;
+    }
+    if (trimMemoryTimer) {
+      clearTimeout(trimMemoryTimer);
+      trimMemoryTimer = null;
+    }
+    if (rafId) {
+      cancelAnimationFrame(rafId);
+      rafId = 0;
+    }
+    window.__GEMINI_DESKTOP_ANTILAG_INSTALLED__ = false;
+  };
 
   window.__GEMINI_DESKTOP_ANTILAG__ = {
     updateConfig: function (next) {

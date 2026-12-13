@@ -7,6 +7,9 @@ fn main() {
         "save_ui_prefs",
         "get_linux_dmabuf_disabled",
         "set_linux_dmabuf_disabled",
+        "reveal_last_download",
+        "copy_png_to_clipboard",
+        "trim_webview_memory",
         "save_dom_layout_dump",
         "hot_reload_dev_scripts",
     ]);

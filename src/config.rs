@@ -150,19 +150,21 @@ impl AppConfig {
     }
 }
 
-/// Apply optional Linux/WebKitGTK environment overrides from `config.json`
-/// before the WebView is constructed. Respects variables already set by the user's shell.
+/// Apply Linux/WebKitGTK memory & rendering environment defaults and user overrides
+/// before the WebView is constructed. Shell env vars win over `config.json` overrides,
+/// which in turn win over built-in defaults.
 #[cfg(target_os = "linux")]
 pub fn apply_linux_env(config: &AppConfig) {
-    // Limit glibc malloc arenas for spawned WebKitWebProcess / WebKitNetworkProcess
-    // to curb multi-thread heap fragmentation without affecting JS/rendering speed.
-    if std::env::var_os("MALLOC_ARENA_MAX").is_none() {
-        std::env::set_var("MALLOC_ARENA_MAX", "2");
+    for (key, value) in &config.linux.env_overrides {
+        let key = key.trim();
+        if !key.is_empty() && !key.contains('=') && std::env::var_os(key).is_none() {
+            std::env::set_var(key, value);
+        }
     }
 
-    if config.linux.disable_dmabuf_renderer
-        && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none()
-    {
+    let disable_dmabuf = config.linux.disable_dmabuf_renderer
+        || Path::new("/proc/driver/nvidia/version").exists();
+    if disable_dmabuf && std::env::var_os("WEBKIT_DISABLE_DMABUF_RENDERER").is_none() {
         std::env::set_var("WEBKIT_DISABLE_DMABUF_RENDERER", "1");
     }
 
@@ -172,9 +174,19 @@ pub fn apply_linux_env(config: &AppConfig) {
         std::env::set_var("WEBKIT_DISABLE_COMPOSITING_MODE", "1");
     }
 
-    for (key, value) in &config.linux.env_overrides {
-        let key = key.trim();
-        if !key.is_empty() && !key.contains('=') && std::env::var_os(key).is_none() {
+    // Curb glibc heap fragmentation & return large freed image/Mesa buffers (>=128 KiB) to the OS,
+    // tighten JavaScriptCore GC/JIT memory ceiling for SPA route switches, and cap Skia GPU worker
+    // threads to avoid multiplying GL contexts/atlases on integrated GPUs.
+    for (key, value) in [
+        ("MALLOC_ARENA_MAX", "2"),
+        ("MALLOC_MMAP_THRESHOLD_", "131072"),
+        ("MALLOC_TRIM_THRESHOLD_", "131072"),
+        ("JSC_forceRAMSize", "1073741824"),
+        ("JSC_criticalGCMemoryThreshold", "0.6"),
+        ("JSC_useFTLJIT", "false"),
+        ("WEBKIT_SKIA_GPU_PAINTING_THREADS", "1"),
+    ] {
+        if std::env::var_os(key).is_none() {
             std::env::set_var(key, value);
         }
     }
@@ -234,5 +246,24 @@ mod tests {
         assert_eq!(recovered.user_agent, default_user_agent());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_env_applies_memory_defaults_and_respects_overrides() {
+        let mut cfg = AppConfig::default();
+        cfg.linux
+            .env_overrides
+            .insert("JSC_useFTLJIT".to_string(), "true".to_string());
+        std::env::remove_var("JSC_useFTLJIT");
+        std::env::remove_var("MALLOC_TRIM_THRESHOLD_");
+
+        super::apply_linux_env(&cfg);
+
+        assert_eq!(std::env::var("JSC_useFTLJIT").as_deref(), Ok("true"));
+        assert_eq!(
+            std::env::var("MALLOC_TRIM_THRESHOLD_").as_deref(),
+            Ok("131072")
+        );
     }
 }

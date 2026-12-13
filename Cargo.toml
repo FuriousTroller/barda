@@ -1,14 +1,14 @@
 [package]
-name = "gemini-desktop-rust"
-version = "0.1.0"
-description = "Lightweight cross-platform native desktop wrapper for Google Gemini"
+name = "gemini-debloated"
+version = "0.2.0"
+description = "Lightweight, debloated cross-platform desktop wrapper for Google Gemini"
 authors = ["Ludere"]
 license = "MIT"
 edition = "2021"
 rust-version = "1.77"
 
 [lib]
-name = "gemini_desktop_rust_lib"
+name = "gemini_debloated_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
 
 [[bin]]
@@ -24,6 +24,12 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
+base64 = "0.23"
+
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+libc = "0.2"
+webkit2gtk = { version = "3", features = ["v2_38"] }
 
 [profile.release]
 opt-level = 3

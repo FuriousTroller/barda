@@ -1180,15 +1180,19 @@ dependencies = [
 ]
 
 [[package]]
-name = "gemini-desktop-rust"
-version = "0.1.0"
+name = "gemini-debloated"
+version = "0.2.0"
 dependencies = [
+ "base64 0.23.1",
+ "gtk",
+ "libc",
  "serde",
  "serde_json",
  "tauri",
  "tauri-build",
  "tauri-plugin-opener",
  "url",
+ "webkit2gtk",
 ]
 
 [[package]]

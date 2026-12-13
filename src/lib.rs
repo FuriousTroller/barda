@@ -2,22 +2,28 @@ mod config;
 mod navigation;
 
 use config::AppConfig;
-use std::path::PathBuf;
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
 use std::sync::Mutex;
-use tauri::webview::NewWindowResponse;
-use tauri::{Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri::webview::{DownloadEvent, NewWindowResponse};
+use tauri::{AppHandle, Manager, WebviewUrl, WebviewWindow, WebviewWindowBuilder, WindowEvent};
+use tauri_plugin_opener::OpenerExt;
 
 const GEMINI_URL: &str = "https://gemini.google.com";
 
 const DEBLOAT_TELEMETRY_SCRIPT: &str = include_str!("../inject/debloat_telemetry.js");
 const WATERMARK_REMOVER_SCRIPT: &str = include_str!("../inject/watermark_remover.js");
 const DEVTOOLS_SHORTCUT_SCRIPT: &str = include_str!("../inject/devtools_shortcut.js");
+#[cfg(debug_assertions)]
+const DEV_DEBUG_SCRIPT: &str = include_str!("../inject/dev_debug.js");
 const ANTI_LAG_SCRIPT: &str = include_str!("../inject/anti_lag.js");
 const THEME_HUD_SCRIPT: &str = include_str!("../inject/theme_hud.js");
 
 pub struct AppState {
     pub config: Mutex<AppConfig>,
     pub config_path: PathBuf,
+    pub last_download_path: Mutex<Option<PathBuf>>,
+    pub pending_downloads: Mutex<HashMap<String, PathBuf>>,
 }
 
 impl AppState {
@@ -112,6 +118,194 @@ fn set_linux_dmabuf_disabled(
     }
 }
 
+fn resolve_downloads_dir(app: &AppHandle) -> PathBuf {
+    if let Ok(dir) = app.path().download_dir() {
+        return dir;
+    }
+    if let Ok(home) = app.path().home_dir() {
+        return home.join("Downloads");
+    }
+    app.path()
+        .app_data_dir()
+        .map(|d| d.join("downloads"))
+        .unwrap_or_else(|_| std::env::temp_dir())
+}
+
+fn sanitize_download_filename(suggested: &Path) -> String {
+    let raw = suggested
+        .file_name()
+        .and_then(|n| n.to_str())
+        .unwrap_or("")
+        .trim();
+
+    let cleaned: String = raw
+        .chars()
+        .filter(|c| !matches!(c, '/' | '\\' | '\0' | ':' | '*' | '?' | '"' | '<' | '>' | '|'))
+        .collect();
+    let cleaned = cleaned.trim_matches('.');
+
+    if cleaned.is_empty() {
+        return "gemini-image.png".to_string();
+    }
+
+    let p = Path::new(cleaned);
+    if p.extension().is_none() {
+        return format!("{cleaned}.png");
+    }
+    cleaned.to_string()
+}
+
+fn deduplicate_download_path(dir: &Path, filename: &str) -> PathBuf {
+    let candidate = dir.join(filename);
+    if !candidate.exists() {
+        return candidate;
+    }
+
+    let path = Path::new(filename);
+    let stem = path
+        .file_stem()
+        .and_then(|s| s.to_str())
+        .unwrap_or("gemini-image");
+    let ext = path.extension().and_then(|e| e.to_str());
+
+    for idx in 1..=999 {
+        let next_name = match ext {
+            Some(e) if !e.is_empty() => format!("{stem} ({idx}).{e}"),
+            _ => format!("{stem} ({idx})"),
+        };
+        let next_path = dir.join(next_name);
+        if !next_path.exists() {
+            return next_path;
+        }
+    }
+    candidate
+}
+
+#[tauri::command]
+fn reveal_last_download(
+    app: AppHandle,
+    state: tauri::State<'_, AppState>,
+) -> Result<String, String> {
+    let candidate = state
+        .last_download_path
+        .lock()
+        .ok()
+        .and_then(|g| g.clone())
+        .or_else(|| {
+            state
+                .pending_downloads
+                .lock()
+                .ok()
+                .and_then(|g| g.values().next().cloned())
+        });
+
+    if let Some(file_path) = candidate {
+        if file_path.exists() {
+            if app.opener().reveal_item_in_dir(&file_path).is_ok() {
+                return Ok(file_path.display().to_string());
+            }
+            if let Some(parent) = file_path.parent() {
+                if app
+                    .opener()
+                    .open_path(parent.to_string_lossy().as_ref(), None::<&str>)
+                    .is_ok()
+                {
+                    return Ok(parent.display().to_string());
+                }
+            }
+        }
+    }
+
+    let downloads_dir = resolve_downloads_dir(&app);
+    let _ = std::fs::create_dir_all(&downloads_dir);
+    app.opener()
+        .open_path(downloads_dir.to_string_lossy().as_ref(), None::<&str>)
+        .map_err(|err| format!("failed to open downloads folder: {err}"))?;
+    Ok(downloads_dir.display().to_string())
+}
+
+#[tauri::command]
+async fn copy_png_to_clipboard(png_base64: String, app: AppHandle) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use base64::Engine as _;
+        use gtk::gdk_pixbuf::prelude::PixbufLoaderExt as _;
+
+        // Reject oversized payloads (> 64 MiB base64)
+        if png_base64.len() > 64 * 1024 * 1024 {
+            return Err("image payload too large".to_string());
+        }
+        let bytes = base64::engine::general_purpose::STANDARD
+            .decode(png_base64.trim())
+            .map_err(|err| format!("invalid base64 image: {err}"))?;
+
+        let (tx, rx) = std::sync::mpsc::channel::<Result<(), String>>();
+        app.run_on_main_thread(move || {
+            let res = (|| -> Result<(), String> {
+                let loader = gtk::gdk_pixbuf::PixbufLoader::new();
+                loader
+                    .write(&bytes)
+                    .map_err(|err| format!("pixbuf write failed: {err}"))?;
+                loader
+                    .close()
+                    .map_err(|err| format!("pixbuf close failed: {err}"))?;
+                let pixbuf = loader
+                    .pixbuf()
+                    .ok_or_else(|| "failed to decode image into pixbuf".to_string())?;
+                let clipboard = gtk::Clipboard::get(&gtk::gdk::SELECTION_CLIPBOARD);
+                clipboard.set_image(&pixbuf);
+                clipboard.store();
+                Ok(())
+            })();
+            let _ = tx.send(res);
+        })
+        .map_err(|err| format!("failed to schedule clipboard copy on main thread: {err}"))?;
+
+        rx.recv()
+            .map_err(|_| "clipboard thread channel closed".to_string())??;
+        Ok(true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = (png_base64, app);
+        Ok(false)
+    }
+}
+
+#[tauri::command]
+fn trim_webview_memory(window: WebviewWindow) -> Result<bool, String> {
+    #[cfg(target_os = "linux")]
+    {
+        use webkit2gtk::{
+            gio, glib, WebViewExt as _, WebsiteDataManagerExtManual as _, WebsiteDataTypes,
+        };
+
+        window
+            .with_webview(|wv| {
+                if let Some(dm) = wv.inner().website_data_manager() {
+                    // Flush only volatile in-memory resource/image cache; preserve cookies, storage & disk cache.
+                    dm.clear(
+                        WebsiteDataTypes::MEMORY_CACHE,
+                        glib::TimeSpan::from_seconds(0),
+                        gio::Cancellable::NONE,
+                        |_| {},
+                    );
+                }
+            })
+            .map_err(|err| format!("failed to access webview for memory trim: {err}"))?;
+        #[cfg(target_env = "gnu")]
+        unsafe {
+            libc::malloc_trim(0);
+        }
+        Ok(true)
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = window;
+        Ok(false)
+    }
+}
+
 #[cfg(debug_assertions)]
 #[tauri::command]
 fn save_dom_layout_dump(dump: serde_json::Value) -> Result<String, String> {
@@ -134,6 +328,9 @@ fn hot_reload_dev_scripts(window: WebviewWindow) -> Result<(), String> {
     let reset_js = r#"
       if (typeof window.__GEMINI_DESKTOP_HUD_CLEANUP__ === 'function') {
         try { window.__GEMINI_DESKTOP_HUD_CLEANUP__(); } catch (_) {}
+      }
+      if (typeof window.__GEMINI_DESKTOP_ANTILAG_CLEANUP__ === 'function') {
+        try { window.__GEMINI_DESKTOP_ANTILAG_CLEANUP__(); } catch (_) {}
       }
       if (typeof window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__ === 'function') {
         try { window.__GEMINI_DESKTOP_WATERMARK_CLEANUP__(); } catch (_) {}
@@ -170,6 +367,9 @@ pub fn run() {
         save_ui_prefs,
         get_linux_dmabuf_disabled,
         set_linux_dmabuf_disabled,
+        reveal_last_download,
+        copy_png_to_clipboard,
+        trim_webview_memory,
         save_dom_layout_dump,
         hot_reload_dev_scripts
     ]);
@@ -180,7 +380,10 @@ pub fn run() {
         get_ui_prefs,
         save_ui_prefs,
         get_linux_dmabuf_disabled,
-        set_linux_dmabuf_disabled
+        set_linux_dmabuf_disabled,
+        reveal_last_download,
+        copy_png_to_clipboard,
+        trim_webview_memory
     ]);
 
     builder
@@ -197,6 +400,17 @@ pub fn run() {
             #[cfg(target_os = "linux")]
             config::apply_linux_env(&app_config);
 
+            #[cfg(target_os = "linux")]
+            if gtk::is_initialized_main_thread() {
+                let mut mp = webkit2gtk::MemoryPressureSettings::new();
+                mp.set_memory_limit(128);
+                mp.set_conservative_threshold(0.5);
+                mp.set_strict_threshold(0.75);
+                mp.set_kill_threshold(0.0);
+                mp.set_poll_interval(15.0);
+                webkit2gtk::WebsiteDataManager::set_memory_pressure_settings(&mut mp);
+            }
+
             let initial_width = app_config.window.width;
             let initial_height = app_config.window.height;
             let initial_maximized = app_config.window.maximized;
@@ -205,6 +419,8 @@ pub fn run() {
             app.manage(AppState {
                 config: Mutex::new(app_config),
                 config_path,
+                last_download_path: Mutex::new(None),
+                pending_downloads: Mutex::new(HashMap::new()),
             });
 
             let nav_handle = app.handle().clone();
@@ -214,18 +430,24 @@ pub fn run() {
                 .parse()
                 .expect("GEMINI_URL constant must be a valid URL");
 
-            let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::External(gemini_url))
-                .title("Gemini")
-                .inner_size(initial_width, initial_height)
-                .min_inner_size(480.0, 360.0)
-                .maximized(initial_maximized)
-                .data_directory(webview_data_dir)
-                .user_agent(&user_agent)
-                .initialization_script(DEBLOAT_TELEMETRY_SCRIPT)
-                .initialization_script(WATERMARK_REMOVER_SCRIPT)
-                .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
-                .initialization_script(ANTI_LAG_SCRIPT)
-                .initialization_script(THEME_HUD_SCRIPT)
+            let window_builder =
+                WebviewWindowBuilder::new(app, "main", WebviewUrl::External(gemini_url))
+                    .title("Gemini")
+                    .inner_size(initial_width, initial_height)
+                    .min_inner_size(480.0, 360.0)
+                    .maximized(initial_maximized)
+                    .data_directory(webview_data_dir)
+                    .user_agent(&user_agent)
+                    .initialization_script(DEBLOAT_TELEMETRY_SCRIPT)
+                    .initialization_script(WATERMARK_REMOVER_SCRIPT)
+                    .initialization_script(DEVTOOLS_SHORTCUT_SCRIPT)
+                    .initialization_script(ANTI_LAG_SCRIPT)
+                    .initialization_script(THEME_HUD_SCRIPT);
+
+            #[cfg(debug_assertions)]
+            let window_builder = window_builder.initialization_script(DEV_DEBUG_SCRIPT);
+
+            let window = window_builder
                 .on_navigation(move |url| {
                     if navigation::is_allowed_internal_url(url) {
                         true
@@ -242,7 +464,75 @@ pub fn run() {
                         NewWindowResponse::Deny
                     }
                 })
+                .on_download(|webview, event| {
+                    let app_handle = webview.app_handle();
+                    let state = app_handle.state::<AppState>();
+                    match event {
+                        DownloadEvent::Requested { url, destination } => {
+                            let downloads_dir = resolve_downloads_dir(app_handle);
+                            let _ = std::fs::create_dir_all(&downloads_dir);
+                            let filename = sanitize_download_filename(destination);
+                            let resolved = deduplicate_download_path(&downloads_dir, &filename);
+                            *destination = resolved.clone();
+                            if let Ok(mut pending) = state.pending_downloads.lock() {
+                                pending.insert(url.as_str().to_string(), resolved);
+                            }
+                            true
+                        }
+                        DownloadEvent::Finished { url, path, success } => {
+                            let pending = state
+                                .pending_downloads
+                                .lock()
+                                .ok()
+                                .and_then(|mut g| g.remove(url.as_str()));
+                            if success {
+                                if let Some(saved_path) = path.or(pending) {
+                                    let file_name = saved_path
+                                        .file_name()
+                                        .and_then(|n| n.to_str())
+                                        .unwrap_or("image.png")
+                                        .to_string();
+                                    let dir_str = saved_path
+                                        .parent()
+                                        .map(|p| p.display().to_string())
+                                        .unwrap_or_default();
+                                    let path_str = saved_path.display().to_string();
+
+                                    if let Ok(mut last) = state.last_download_path.lock() {
+                                        *last = Some(saved_path);
+                                    }
+
+                                    let detail = serde_json::json!({
+                                        "path": path_str,
+                                        "fileName": file_name,
+                                        "dir": dir_str,
+                                    });
+                                    let js = format!(
+                                        "window.dispatchEvent(new CustomEvent('gd-download-finished', {{ detail: {detail} }}));"
+                                    );
+                                    let _ = webview.eval(&js);
+                                }
+                            }
+                            true
+                        }
+                        _ => true,
+                    }
+                })
                 .build()?;
+
+            #[cfg(target_os = "linux")]
+            {
+                use webkit2gtk::{CacheModel, SettingsExt as _, WebContextExt as _, WebViewExt as _};
+                let _ = window.with_webview(|wv| {
+                    let wk = wv.inner();
+                    if let Some(ctx) = wk.context() {
+                        ctx.set_cache_model(CacheModel::DocumentBrowser);
+                    }
+                    if let Some(settings) = wk.settings() {
+                        settings.set_enable_page_cache(false);
+                    }
+                });
+            }
 
             let tracked_window = window.clone();
             let event_app_handle = app.handle().clone();
@@ -295,4 +585,43 @@ pub fn run() {
         })
         .run(tauri::generate_context!())
         .expect("error while running Gemini Desktop");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{deduplicate_download_path, sanitize_download_filename};
+    use std::path::Path;
+
+    #[test]
+    fn download_filename_sanitizes_and_adds_extension() {
+        assert_eq!(sanitize_download_filename(Path::new("")), "gemini-image.png");
+        assert_eq!(
+            sanitize_download_filename(Path::new("blob-uuid-1234")),
+            "blob-uuid-1234.png"
+        );
+        assert_eq!(
+            sanitize_download_filename(Path::new("Gemini_Generated_Image.png")),
+            "Gemini_Generated_Image.png"
+        );
+        assert_eq!(
+            sanitize_download_filename(Path::new("bad:name*?.jpg")),
+            "badname.jpg"
+        );
+    }
+
+    #[test]
+    fn download_path_deduplicates_existing_files() {
+        let dir = std::env::temp_dir().join("gemini-desktop-rust-dl-test");
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("create temp test dir");
+
+        let first = deduplicate_download_path(&dir, "photo.png");
+        assert_eq!(first, dir.join("photo.png"));
+        std::fs::write(&first, b"test").expect("write first");
+
+        let second = deduplicate_download_path(&dir, "photo.png");
+        assert_eq!(second, dir.join("photo (1).png"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

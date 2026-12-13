@@ -1,26 +1,29 @@
-# Gemini Desktop Rust
+# Gemini Debloated
 
-A lightweight, cross-platform native desktop wrapper for [Google Gemini](https://gemini.google.com) built with **pure Rust + Tauri v2** and embedded vanilla JS/CSS via `include_str!` (**zero Node.js, React, npm, or frontend bundler**).
+A lightweight, debloated cross-platform desktop wrapper for [Google Gemini](https://gemini.google.com) built with **Rust + Tauri v2** and embedded vanilla JS/CSS via `include_str!` (**zero Node.js, React, npm, or frontend bundler**).
+
+*(Previously named `gemini-desktop-rust` — config and session paths remain identical for seamless upgrades.)*
 
 ## Features
 
 ### Native Shell & Session Persistence
-- **Ultra-lightweight WebView**: Runs natively on `webkit2gtk-4.1` (Linux / GNOME Wayland) and `WebView2` (Windows), stripped release binary ~7.7 MB with LTO.
+- **Ultra-lightweight WebView**: Runs natively on `webkit2gtk-4.1` (Linux / GNOME Wayland) and `WebView2` (Windows), stripped release binary ~7.9 MB with LTO.
 - **Persistent Login & Window State**: Cookies, Google OAuth sessions, IndexedDB, logical window size (HiDPI-aware), and maximized state are persisted via Tauri's cross-platform path APIs (`app_data_dir()` / `app_config_dir()`).
+- **Direct Downloads + Inline Reveal**: Saves downloaded images cleanly to your system `Downloads` folder (sanitized, auto-deduplicated) and injects a mini **Open in Files** button directly inside Gemini's `"Image downloaded"` toast.
 - **Google OAuth & External Links**: Keeps Gemini, regional Google OAuth redirects, and embedded internal widgets inside the WebView while routing all external links to your system default browser via `tauri-plugin-opener`.
 - **Sidebar Reload Button**: Native-styled reload button right next to Search in the left sidebar.
 
 ### Theme, Layout & Glassmorphism HUD (Isolated Shadow DOM)
 - **Seamless Settings Integration**: Click **Settings → Theme** (or press **`Ctrl + ,`**) to open a centered Material-3 dialog consistent with Google Gemini's UI — zero `.innerHTML` (100% Trusted Types CSP safe).
 - **Gemini Defaults + Color Themes**: Keep native **System**, **Light**, and **Dark** modes, or switch live to **OLED Black**, **Catppuccin Mocha**, **Nord Frost**, **Tokyo Night**, or **Glass Dark**.
-- **Custom Background & Glassy Effect**: Pick any custom hex background color (auto-adjusts surface contrast) and toggle **Glassy effect (Glassmorphism)** with adjustable blur intensity across floating menus, the model switcher, the rounded prompt pill, and the Theme modal.
+- **Custom Background & Glassy Effect**: Pick any custom hex background color (auto-adjusts surface contrast) and toggle **Glassy effect (Glassmorphism)** with adjustable blur intensity across floating menus, the model switcher, the scroll-to-bottom button, the rounded prompt pill, and the Theme modal.
 - **Conversation Width & Typography**: Slide conversation width symmetrically from `760px (Default)` up to `100% (Full)` (reclaiming left/right whitespace), match prompt box width, and customize font size (`13px`–`22px`) and font family live.
 - **Dual Persistence**: Instant startup via `localStorage`, synced automatically to `config.json` through Tauri v2 ACL-secured IPC commands.
 
 ### Non-Destructive Anti-Lag Engine
 - **Focus / Virtual Window Mode**: Keeps the latest conversation turns visible (default `6`, auto-tightened on heavy image threads) while non-destructively hiding older turns via CSS with a lightweight `"Show older turns"` bar.
 - **CSS Containment & Image Optimization**: Applies `content-visibility: auto` on text turns, `contain: layout style` on image turns, `loading="lazy"` + `decoding="async"` on images, and disables heavy shimmers/overlay blurs that stall WebKitGTK.
-- **Linux GPU & Memory Tuning**: Sets `MALLOC_ARENA_MAX=2` on Linux to curb WebKitGTK glibc heap bloat, and exposes a `Disable WebKit DMABUF Renderer (Linux)` toggle directly from **Theme → Performance** (saved to `config.json`).
+- **Linux GPU & Memory Discipline**: Configures `CacheModel::DocumentBrowser`, disables Back-Forward page cache, sets NetworkProcess memory pressure limits, flushes WebKit's volatile `MEMORY_CACHE` + `malloc_trim(0)` automatically on chat switches and when minimized, tunes `glibc`/`JavaScriptCore`/Skia thread limits, auto-detects NVIDIA drivers for DMA-BUF safety, and exposes a `Disable WebKit DMABUF Renderer (Linux)` toggle in **Theme → Performance**.
 
 ### Privacy, Telemetry Blocker & UI Debloat (`Settings → Telemetry` / `Ctrl + .`)
 - **Granular Telemetry Blockers (ON by default, individually toggleable)**: Cleanly intercepts `sendBeacon`, `fetch`, `XMLHttpRequest`, and `<a ping>` to block non-essential Google telemetry (`play.google.com/log`, `gen_204`/`csi_204`, `google-analytics`, `doubleclick`, `google.*/ccm/collect`, `ogads-pa`, `/jserror`/CSP/crash reports, and optional `ogs.google.com` subframe) while protecting core chat, streaming, uploads, auth, and anti-abuse (`waa-pa`, `jnn-pa`, `signaler-pa`) behind a strict critical allowlist.
@@ -43,6 +46,7 @@ A lightweight, cross-platform native desktop wrapper for [Google Gemini](https:/
 | `Ctrl + ,` | Open / close **Theme & Appearance** modal |
 | `Ctrl + ;` | Open / close **Extensions** modal |
 | `Ctrl + .` | Open / close **Telemetry & Debloat** modal |
+| `Ctrl + R` | Reload Gemini page |
 | `Esc` | Close active modal |
 | `F12` or `Ctrl + Shift + I` | Toggle WebView DevTools (debug builds, or release when `"devtools": true` in `config.json`) |
 | `F8` *(debug build)* | Dump privacy-safe DOM layout geometry & telemetry stats to `dom_layout_dump.json` |
