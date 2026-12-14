@@ -16,12 +16,21 @@
   const WS_HOST_ID = "gd-workspace-host";
   const WS_STYLE_ID = "gd-workspace-page-style";
   const WS_SIDEBAR_ID = "gd-sidebar-folders-section";
+  const WS_SYNC_PANEL_ID = "gd-barda-sync-panel";
+  const WS_IMPORT_SUBHEAD_ID = "gd-import-memory-subhead";
+  const WS_FIRST_RUN_SYNC_BTN_ID = "gd-first-run-sync-btn";
+  const SYNC_ONBOARDED_KEY = "barda_sync_onboarded";
+  const PENDING_RESTORE_KEY = "barda_pending_restore_chat";
+  const SYNC_VAULT_TAG = "[BARDA-SYNC-VAULT]";
+  const SYNC_VAULT_TITLE_RE = /barda[\s_-]*sync|sync[\s_-]*vault/i;
+  const SYNC_B64_START = "---BARDA-SYNC-B64-V1---";
   const SYNC_START = "---BARDA-SYNC-V1---";
   const SYNC_END = "---END-BARDA-SYNC---";
-  // Accept legacy markers too so backup chats created before the Barda rebrand still restore seamlessly
+  // Accept Base64 (current) + legacy raw-JSON markers so all previous backup chats still restore seamlessly
   const SYNC_MARKER_PAIRS = [
-    [SYNC_START, SYNC_END],
-    ["---GEMINI-DEBLOATED-SYNC-V1---", "---END-GEMINI-DEBLOATED-SYNC---"],
+    { start: SYNC_B64_START, end: SYNC_END, b64: true },
+    { start: SYNC_START, end: SYNC_END, b64: false },
+    { start: "---GEMINI-DEBLOATED-SYNC-V1---", end: "---END-GEMINI-DEBLOATED-SYNC---", b64: false },
   ];
   const MAX_FOLDERS = 40;
   const MAX_PROMPTS = 120;
@@ -61,7 +70,7 @@
 
   let wsData = loadWorkspaceData();
   let shadowRoot = null;
-  let activeModal = null; // null | "folders" | "prompts" | "syncConfirm"
+  let activeModal = null; // null | "folders" | "prompts" | "syncHub" | "syncConfirm"
   let activeTagFilter = "All";
   let folderSearch = "";
   let promptSearch = "";
@@ -70,6 +79,7 @@
   let pendingSyncRestore = null;
   let sidebarObserver = null;
   let sidebarRenderTimer = 0;
+  let bubbleScanTimer = 0;
 
   // --- Pure DOM Helper (ZERO innerHTML) ---
   function h(tag, props, children) {
@@ -102,6 +112,32 @@
     return node;
   }
 
+  function createSyncSvgIcon(size) {
+    const NS = "http://www.w3.org/2000/svg";
+    const s = size || 15;
+    const svg = document.createElementNS(NS, "svg");
+    svg.setAttribute("width", String(s));
+    svg.setAttribute("height", String(s));
+    svg.setAttribute("viewBox", "0 0 24 24");
+    svg.setAttribute("fill", "none");
+    svg.setAttribute("stroke", "currentColor");
+    svg.setAttribute("stroke-width", "1.9");
+    svg.setAttribute("stroke-linecap", "round");
+    svg.setAttribute("stroke-linejoin", "round");
+    svg.setAttribute("aria-hidden", "true");
+    [
+      "M21 12a9 9 0 0 0-15.36-6.36L3 8",
+      "M3 3v5h5",
+      "M3 12a9 9 0 0 0 15.36 6.36L21 16",
+      "M21 21v-5h-5",
+    ].forEach(function (d) {
+      const p = document.createElementNS(NS, "path");
+      p.setAttribute("d", d);
+      svg.appendChild(p);
+    });
+    return svg;
+  }
+
   function hexToRgba(hex, alpha) {
     const clean = String(hex || "").replace("#", "");
     if (!/^[0-9a-fA-F]{6}$/.test(clean)) return "rgba(30, 31, 32, " + alpha + ")";
@@ -112,12 +148,16 @@
   }
 
   function sanitizeWorkspaceData(raw) {
-    const out = { folders: [], prompts: [] };
+    const out = { folders: [], prompts: [], syncChatId: "" };
     if (!raw || typeof raw !== "object") {
       out.prompts = STARTER_PROMPTS.map(function (p) {
         return Object.assign({}, p);
       });
       return out;
+    }
+
+    if (typeof raw.syncChatId === "string" && /^[a-zA-Z0-9_-]{6,80}$/.test(raw.syncChatId.trim())) {
+      out.syncChatId = raw.syncChatId.trim();
     }
 
     if (Array.isArray(raw.folders)) {
@@ -379,7 +419,7 @@
     return false;
   }
 
-  function showMiniToast(msg) {
+  function showMiniToast(msg, durationMs) {
     if (!document.body) return;
     let el = document.getElementById("gd-ws-toast");
     if (!el) {
@@ -391,7 +431,43 @@
     clearTimeout(el.__timer);
     el.__timer = setTimeout(function () {
       el.setAttribute("data-show", "0");
-    }, 2800);
+    }, durationMs || 2800);
+  }
+
+  function isFirstRunSyncPending() {
+    if (wsData.syncChatId) return false;
+    try {
+      if (localStorage.getItem(SYNC_ONBOARDED_KEY) === "1") return false;
+    } catch (_) {}
+    return true;
+  }
+
+  function markFirstRunSyncDone(forceReminderMsg) {
+    let wasPending = false;
+    try {
+      wasPending = localStorage.getItem(SYNC_ONBOARDED_KEY) !== "1";
+      localStorage.setItem(SYNC_ONBOARDED_KEY, "1");
+    } catch (_) {}
+    const oldBtn = document.getElementById(WS_FIRST_RUN_SYNC_BTN_ID);
+    if (oldBtn && oldBtn.parentNode) oldBtn.parentNode.removeChild(oldBtn);
+    if (forceReminderMsg) {
+      showMiniToast(forceReminderMsg, 5400);
+      return true;
+    }
+    if (wasPending) {
+      showMiniToast("Sync complete! Next time, open Settings → Data Syncing.", 5400);
+      return true;
+    }
+    return false;
+  }
+
+  function openSyncConfirmModal(payload, sourceLabel, callback) {
+    pendingSyncRestore = {
+      payload: payload,
+      sourceLabel: sourceLabel || "Sync Vault",
+      callback: callback || null,
+    };
+    openWorkspaceModal("syncConfirm");
   }
 
   // --- Zero-Server Sync via Gemini Chat & JSON ---
@@ -407,36 +483,158 @@
     };
   }
 
+  function encodeUtf8Base64(str) {
+    const bytes = new TextEncoder().encode(String(str || ""));
+    let bin = "";
+    const chunk = 0x8000;
+    for (let i = 0; i < bytes.length; i += chunk) {
+      bin += String.fromCharCode.apply(null, bytes.subarray(i, i + chunk));
+    }
+    return btoa(bin);
+  }
+
+  function decodeUtf8Base64(b64) {
+    const clean = String(b64 || "").replace(/[^A-Za-z0-9+/=]/g, "");
+    const bin = atob(clean);
+    const bytes = new Uint8Array(bin.length);
+    for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+    return new TextDecoder().decode(bytes);
+  }
+
   function formatSyncChatMessage(payloadObj) {
+    const encoded = encodeUtf8Base64(JSON.stringify(payloadObj));
     return (
-      'Reply with only "OK" and do not save this backup to memory.\n' +
-      SYNC_START +
+      SYNC_VAULT_TAG +
+      ' Reply with only "OK" and do not save this backup to memory.\n' +
+      SYNC_B64_START +
       "\n" +
-      JSON.stringify(payloadObj) +
+      encoded +
       "\n" +
       SYNC_END
     );
   }
 
+  function findSingleChatRow(link) {
+    if (!link) return null;
+    const candidates = [
+      link.closest('[data-test-id="conversation"]'),
+      link.closest(".conversation-items-container"),
+      link.closest("mat-list-item"),
+      link.closest("li"),
+    ];
+    for (let i = 0; i < candidates.length; i++) {
+      const c = candidates[i];
+      if (c && c.querySelectorAll('a[href*="/app/"]').length === 1) {
+        return c;
+      }
+    }
+    let cur = link;
+    for (let step = 0; step < 2; step++) {
+      const p = cur.parentElement;
+      if (!p || p.tagName === "NAV" || p.matches("conversations-list, .conversations-container, .overflow-container")) {
+        break;
+      }
+      if (p.querySelectorAll('a[href*="/app/"]').length === 1) {
+        cur = p;
+      } else {
+        break;
+      }
+    }
+    return cur;
+  }
+
+  function findSyncVaultChatInSidebar(nav) {
+    const root = nav || document.querySelector("side-navigation-v2, side-navigation-content");
+    if (!root) return null;
+    const links = root.querySelectorAll('a[href*="/app/"]');
+    let byTitle = null;
+    for (let i = 0; i < links.length; i++) {
+      const link = links[i];
+      if (link.closest("#" + WS_SIDEBAR_ID)) continue;
+      const cid = extractChatIdFromPath(link.getAttribute("href") || "");
+      if (!cid) continue;
+      if (wsData.syncChatId && cid === wsData.syncChatId) {
+        return { id: cid, link: link, row: findSingleChatRow(link) };
+      }
+      const txt = (link.textContent || "").replace(/\s+/g, " ").trim();
+      if (!byTitle && SYNC_VAULT_TITLE_RE.test(txt)) {
+        byTitle = { id: cid, link: link, row: findSingleChatRow(link) };
+      }
+    }
+    return byTitle;
+  }
+
+  function findNewChatButton() {
+    const nav = document.querySelector("side-navigation-v2, side-navigation-content") || document;
+    const direct = nav.querySelector(
+      '[data-test-id="new-chat-button"] a, [data-test-id="new-chat-button"] button, [data-test-id="new-chat-button"], a[href="/app"], a[href$="/app"]'
+    );
+    if (direct) return direct;
+    const items = nav.querySelectorAll("a, button");
+    for (let i = 0; i < items.length; i++) {
+      const el = items[i];
+      if (el.closest("#" + WS_SIDEBAR_ID)) continue;
+      const txt = ((el.textContent || "") + " " + (el.getAttribute("aria-label") || ""))
+        .replace(/\s+/g, " ")
+        .trim()
+        .toLowerCase();
+      if (txt === "new chat" || txt.startsWith("new chat") || txt.includes("cuộc trò chuyện mới")) {
+        return el;
+      }
+    }
+    return null;
+  }
+
+  function pollUntil(predicate, intervalMs, maxMs, onDone, onTimeout) {
+    const start = Date.now();
+    function tick() {
+      const res = predicate();
+      if (res) {
+        onDone(res);
+        return;
+      }
+      if (Date.now() - start >= maxMs) {
+        if (onTimeout) onTimeout();
+        return;
+      }
+      window.setTimeout(tick, intervalMs);
+    }
+    tick();
+  }
+
   function parseSyncPayloadFromText(text) {
     const raw = String(text || "");
     let lastPos = -1;
-    let lastMatch = null;
+    let lastChunk = null;
+    let lastIsB64 = false;
     for (let i = 0; i < SYNC_MARKER_PAIRS.length; i++) {
-      const startM = SYNC_MARKER_PAIRS[i][0].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-      const endM = SYNC_MARKER_PAIRS[i][1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const spec = SYNC_MARKER_PAIRS[i];
+      const startM = spec.start.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+      const endM = spec.end.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
       const re = new RegExp(startM + "\\s*([\\s\\S]*?)\\s*" + endM, "g");
       let m;
       while ((m = re.exec(raw)) !== null) {
         if (m.index >= lastPos) {
           lastPos = m.index;
-          lastMatch = m[1];
+          lastChunk = m[1];
+          lastIsB64 = !!spec.b64;
         }
       }
     }
-    if (!lastMatch) return null;
+    if (!lastChunk) return null;
     try {
-      const parsed = JSON.parse(lastMatch.trim());
+      let jsonText = lastIsB64 ? decodeUtf8Base64(lastChunk) : lastChunk;
+      jsonText = jsonText
+        .replace(/[\u200B-\u200D\uFEFF]/g, "")
+        .replace(/[\u201C\u201D]/g, '"')
+        .trim();
+      let parsed;
+      try {
+        parsed = JSON.parse(jsonText);
+      } catch (_) {
+        // Recover raw-JSON backups where Gemini's HTML renderer wrapped lines with literal newlines
+        parsed = JSON.parse(jsonText.replace(/\r?\n/g, " "));
+      }
       if (!parsed || typeof parsed !== "object" || parsed.v !== 1) return null;
       return parsed;
     } catch (_) {
@@ -447,48 +645,250 @@
   function pushSyncToChat(cb) {
     const payload = buildSyncPayloadObject();
     const msg = formatSyncChatMessage(payload);
-    if (insertTextIntoGeminiEditor(msg)) {
-      setTimeout(function () {
-        const sent = clickGeminiSendButton();
-        if (sent) {
-          showMiniToast("Sync backup sent to this chat!");
-          if (cb) cb("Sync backup sent! Pin this chat to restore on any device.", true);
-        } else {
-          showMiniToast("Sync backup filled into Ask Gemini — press Enter to send.");
-          if (cb) cb("Sync backup filled into Ask Gemini — press Enter to send.", true);
+
+    function fallbackClipboard(reason) {
+      if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+        navigator.clipboard
+          .writeText(msg)
+          .then(function () {
+            showMiniToast("Copied sync backup — paste (Ctrl+V) in a new chat.");
+            if (cb) cb(reason + " Copied backup to clipboard.", false);
+          })
+          .catch(function () {
+            if (cb) cb(reason, false);
+          });
+      } else if (cb) {
+        cb(reason, false);
+      }
+    }
+
+    function watchAndHideNewVaultChat() {
+      pollUntil(
+        function () {
+          return extractChatIdFromPath(location.pathname) || null;
+        },
+        320,
+        10000,
+        function (newId) {
+          if (wsData.syncChatId !== newId) {
+            wsData.syncChatId = newId;
+            try {
+              localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(wsData));
+            } catch (_) {}
+          }
+          applyHideFolderedChats();
+          window.setTimeout(applyHideFolderedChats, 900);
+          window.setTimeout(applyHideFolderedChats, 2400);
         }
-      }, 140);
+      );
+    }
+
+    function deliverAndSend(isBrandNewVault) {
+      if (!insertTextIntoGeminiEditor(msg)) {
+        fallbackClipboard("Could not focus Gemini input.");
+        return;
+      }
+      let sent = false;
+      [140, 380, 760].forEach(function (delay) {
+        window.setTimeout(function () {
+          if (sent) return;
+          if (clickGeminiSendButton()) {
+            sent = true;
+            const showedReminder = markFirstRunSyncDone();
+            if (!showedReminder) {
+              showMiniToast("Sync backup sent to hidden [BARDA-SYNC-VAULT] chat!");
+            }
+            if (cb) {
+              cb("Sync backup sent to hidden [BARDA-SYNC-VAULT] chat.", true);
+            }
+            watchAndHideNewVaultChat();
+          }
+        }, delay);
+      });
+      window.setTimeout(function () {
+        if (!sent) {
+          showMiniToast("Sync backup filled — press Enter to send.");
+          if (cb) cb("Sync backup filled into Ask Gemini — press Enter to send.", true);
+          if (isBrandNewVault) watchAndHideNewVaultChat();
+        }
+      }, 920);
+    }
+
+    const curId = extractChatIdFromPath(location.pathname);
+    const alreadyInVault =
+      !!curId &&
+      ((wsData.syncChatId && curId === wsData.syncChatId) || !!scanLatestSyncFromCurrentChat());
+    if (alreadyInVault) {
+      if (wsData.syncChatId !== curId) {
+        wsData.syncChatId = curId;
+        try {
+          localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(wsData));
+        } catch (_) {}
+        applyHideFolderedChats();
+      }
+      deliverAndSend(false);
       return;
     }
-    if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
-      navigator.clipboard
-        .writeText(msg)
-        .then(function () {
-          showMiniToast("Copied sync backup — paste (Ctrl+V) & send in any chat.");
-          if (cb) cb("Copied sync payload to clipboard — paste & send in your pinned Backup chat.", false);
-        })
-        .catch(function () {
-          if (cb) cb("Open a chat first to push sync directly.", false);
-        });
-    } else if (cb) {
-      cb("Open a chat first to push sync directly.", false);
+
+    // Reuse existing hidden Sync Vault chat if present in sidebar
+    const existingVault = findSyncVaultChatInSidebar();
+    if (existingVault) {
+      showMiniToast("Opening hidden Sync Vault...");
+      if (cb) cb("Opening hidden [BARDA-SYNC-VAULT] chat...", true);
+      existingVault.link.click();
+      pollUntil(
+        function () {
+          return extractChatIdFromPath(location.pathname) === existingVault.id && findGeminiEditor();
+        },
+        140,
+        4200,
+        function () {
+          deliverAndSend(false);
+        },
+        function () {
+          fallbackClipboard("Timed out opening hidden Sync Vault.");
+        }
+      );
+      return;
     }
+
+    // Otherwise start a fresh dedicated New Chat (never pollute the user's current conversation)
+    const hasTurns = !!document.querySelector("user-query, .user-query-bubble-with-background");
+    if (!curId && !hasTurns && findGeminiEditor()) {
+      deliverAndSend(true);
+      return;
+    }
+
+    const newChatBtn = findNewChatButton();
+    if (!newChatBtn) {
+      fallbackClipboard('Could not locate "New chat" button.');
+      return;
+    }
+    showMiniToast("Creating dedicated Sync Vault chat...");
+    if (cb) cb("Opening a new hidden [BARDA-SYNC-VAULT] chat...", true);
+    newChatBtn.click();
+    pollUntil(
+      function () {
+        return !extractChatIdFromPath(location.pathname) && findGeminiEditor();
+      },
+      140,
+      4200,
+      function () {
+        deliverAndSend(true);
+      },
+      function () {
+        fallbackClipboard("Timed out opening New chat.");
+      }
+    );
   }
 
   function scanLatestSyncFromCurrentChat() {
-    // Prefer user-query nodes so AI output can never spoof/corrupt the backup payload
-    const queries = document.querySelectorAll("user-query, .user-query-bubble-with-background, .query-text");
+    // 1. Prefer dedicated user-query elements so AI replies can never spoof/corrupt the backup payload
+    const queries = document.querySelectorAll(
+      'user-query, user-query-content, .user-query-bubble-with-background, .query-text, [class*="user-query"], [class*="query-text"], [data-message-author-role="user"]'
+    );
     for (let i = queries.length - 1; i >= 0; i--) {
-      const parsed = parseSyncPayloadFromText(queries[i].textContent || "");
-      if (parsed) return parsed;
+      const el = queries[i];
+      const p1 = parseSyncPayloadFromText(el.textContent || "");
+      if (p1) return p1;
+      if (el.innerText) {
+        const p2 = parseSyncPayloadFromText(el.innerText);
+        if (p2) return p2;
+      }
+    }
+
+    // 2. Resilient fallback for newer Gemini UI skins: scan non-AI message containers inside the active chat
+    const chatRoot = document.querySelector("chat-window, conversation-container, infinite-scroller, main");
+    if (chatRoot) {
+      const blocks = chatRoot.querySelectorAll("div, section, article");
+      for (let i = blocks.length - 1; i >= 0; i--) {
+        const b = blocks[i];
+        if (
+          b.closest(
+            "model-response, message-content, .markdown, #" +
+              WS_SYNC_PANEL_ID +
+              ", #" +
+              WS_HOST_ID +
+              ", #gd-hud-host, side-navigation-v2, side-navigation-content"
+          )
+        ) {
+          continue;
+        }
+        const t = b.textContent || "";
+        if (!t.includes("SYNC-") || t.length > 120000) continue;
+        // Skip wrapper containers that also include AI model responses
+        if (b.querySelector("model-response, message-content")) continue;
+        const parsed = parseSyncPayloadFromText(t);
+        if (parsed) return parsed;
+      }
     }
     return null;
   }
 
+  function parseChatIdInput(rawInput) {
+    const s = String(rawInput || "").trim();
+    if (!s) return "";
+    const fromPath = extractChatIdFromPath(s);
+    if (fromPath) return fromPath;
+    if (/^[a-zA-Z0-9_-]{6,80}$/.test(s)) return s;
+    return "";
+  }
+
+  function setLinkedSyncChatId(chatId) {
+    const clean = parseChatIdInput(chatId);
+    if (!clean) return false;
+    wsData.syncChatId = clean;
+    try {
+      localStorage.setItem(WORKSPACE_STORAGE_KEY, JSON.stringify(wsData));
+    } catch (_) {}
+    applyHideFolderedChats();
+    refreshSyncPagePanelStatus();
+    return true;
+  }
+
+  function openSyncVaultChat(cb) {
+    const vault = findSyncVaultChatInSidebar();
+    const targetId = wsData.syncChatId || (vault && vault.id) || "";
+    if (!targetId) {
+      if (cb) cb("No Sync Chat linked yet — click Push Sync first or paste a chat URL.");
+      return false;
+    }
+    if (cb) cb("Opening Sync Chat (/app/" + targetId.slice(0, 10) + "...)");
+    navigateToChat(targetId);
+    return true;
+  }
+
+  function openDataSyncingPage() {
+    // Navigate via Gemini's native Settings -> Data Syncing item (falls back to /import route)
+    const settingsBtn = document.querySelector(
+      'side-navigation-v2 button[aria-label*="Setting" i], side-navigation-content button[aria-label*="Setting" i], side-navigation-v2 button[aria-label*="Cài đặt" i], side-navigation-content button[aria-label*="Cài đặt" i], side-navigation-content button:has(mat-icon[fonticon="settings"])'
+    );
+    if (settingsBtn) {
+      settingsBtn.click();
+      pollUntil(
+        function () {
+          return document.querySelector('[data-gd-data-sync-item="1"]');
+        },
+        80,
+        1200,
+        function (item) {
+          item.click();
+        },
+        function () {
+          window.location.href = "/import";
+        }
+      );
+      return;
+    }
+    window.location.href = "/import";
+  }
+
   function applySyncPayloadObject(parsed) {
+    const prevSyncChatId = wsData.syncChatId || "";
     const cleanWs = sanitizeWorkspaceData({
       folders: parsed.folders,
       prompts: parsed.prompts,
+      syncChatId: parsed.syncChatId || prevSyncChatId,
     });
     wsData = cleanWs;
     try {
@@ -506,16 +906,75 @@
     applyHideFolderedChats();
   }
 
-  function restoreSyncFromChat(cb) {
-    const parsed = scanLatestSyncFromCurrentChat();
-    if (!parsed) {
+  function restoreSyncFromChat(cb, explicitChatId) {
+    const requestedId = explicitChatId ? parseChatIdInput(explicitChatId) : "";
+    const curId = extractChatIdFromPath(location.pathname);
+
+    if (!requestedId || curId === requestedId) {
+      const parsed = scanLatestSyncFromCurrentChat();
+      if (parsed) {
+        if (curId && wsData.syncChatId !== curId) {
+          setLinkedSyncChatId(curId);
+        }
+        if (cb) cb("Found sync backup — review preview & confirm.", true);
+        openSyncConfirmModal(parsed, "Sync Vault Chat", cb);
+        return;
+      }
+    }
+
+    const vault = findSyncVaultChatInSidebar();
+    const targetId = requestedId || wsData.syncChatId || (vault && vault.id) || "";
+    if (!targetId) {
       if (cb) {
-        cb("No sync backup found in this chat. Open your pinned Backup chat first (scroll to latest turn if Focus Mode is ON).");
+        cb("No Sync Chat linked yet. Paste your Sync Chat URL below or click Push Sync first.", false);
       }
       return;
     }
-    pendingSyncRestore = { payload: parsed, callback: cb };
-    openWorkspaceModal("syncConfirm");
+
+    if (requestedId) {
+      setLinkedSyncChatId(requestedId);
+    }
+
+    const nav = document.querySelector("side-navigation-v2, side-navigation-content");
+    let sidebarLink = vault && vault.id === targetId ? vault.link : null;
+    if (!sidebarLink && nav) {
+      const links = nav.querySelectorAll('a[href*="/app/"]');
+      for (let i = 0; i < links.length; i++) {
+        if (links[i].closest("#" + WS_SIDEBAR_ID)) continue;
+        if (extractChatIdFromPath(links[i].getAttribute("href") || "") === targetId) {
+          sidebarLink = links[i];
+          break;
+        }
+      }
+    }
+
+    showMiniToast("Opening Sync Vault to load backup...");
+    if (cb) cb("Opening Sync Chat (/app/" + targetId.slice(0, 10) + "...)...", true);
+
+    if (sidebarLink) {
+      sidebarLink.click();
+      pollUntil(
+        function () {
+          return scanLatestSyncFromCurrentChat();
+        },
+        220,
+        7000,
+        function (found) {
+          setLinkedSyncChatId(targetId);
+          openSyncConfirmModal(found, "Sync Vault Chat", cb);
+        },
+        function () {
+          showMiniToast("Sync Vault opened — scroll to latest backup message and click Restore again.");
+        }
+      );
+      return;
+    }
+
+    // Not loaded in sidebar (e.g., pasted URL on a fresh PC): survive full page navigation cleanly
+    try {
+      sessionStorage.setItem(PENDING_RESTORE_KEY, targetId);
+    } catch (_) {}
+    window.location.href = "/app/" + encodeURIComponent(targetId);
   }
 
   function exportBackupFile() {
@@ -540,19 +999,16 @@
     reader.onload = function () {
       try {
         const text = String(reader.result || "");
-        const hasMarker = SYNC_MARKER_PAIRS.some(function (pair) {
-          return text.includes(pair[0]);
+        const hasMarker = SYNC_MARKER_PAIRS.some(function (spec) {
+          return text.includes(spec.start);
         });
         const parsed = hasMarker ? parseSyncPayloadFromText(text) : JSON.parse(text);
         if (!parsed || typeof parsed !== "object" || parsed.v !== 1) {
           if (cb) cb("Invalid backup file format.");
           return;
         }
-        applySyncPayloadObject(parsed);
-        const fCount = wsData.folders.length;
-        const pCount = wsData.prompts.length;
-        showMiniToast("Restored backup (" + fCount + " folders, " + pCount + " prompts)");
-        if (cb) cb("Restored backup: " + fCount + " folders, " + pCount + " prompts & all settings.");
+        if (cb) cb("Backup loaded — review preview & confirm.");
+        openSyncConfirmModal(parsed, "JSON File (" + (file.name || "backup.json") + ")", cb);
       } catch (_) {
         if (cb) cb("Failed to parse JSON backup file.");
       }
@@ -573,7 +1029,8 @@
       (document.head || document.documentElement).appendChild(style);
     }
     style.textContent = `
-      [data-gd-folder-hidden="1"] {
+      [data-gd-folder-hidden="1"],
+      [data-gd-sync-chat-hidden="1"] {
         display: none !important;
       }
 
@@ -773,10 +1230,12 @@
         z-index: 2147483646;
         padding: 9px 16px;
         border-radius: 999px;
-        background: var(--gd-surface-high, #282a2c);
+        background: var(--gd-surface-mid, var(--gd-surface-high, #282a2c));
+        backdrop-filter: var(--gd-glass-blur, none);
+        -webkit-backdrop-filter: var(--gd-glass-blur, none);
         color: var(--gd-on-surface, #e3e3e3);
         border: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.14));
-        box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+        box-shadow: var(--gd-glass-shadow, 0 8px 28px rgba(0, 0, 0, 0.45));
         font: 500 12.5px/1.3 "Google Sans", system-ui, sans-serif;
         opacity: 0;
         pointer-events: none;
@@ -787,6 +1246,183 @@
         opacity: 1;
         transform: translateX(-50%) translateY(0);
       }
+
+      /* First-run onboarding Sync pill next to top-right Secret/Temporary Chat */
+      #${WS_FIRST_RUN_SYNC_BTN_ID} {
+        position: fixed;
+        z-index: 2147483640;
+        height: 34px;
+        padding: 0 13px;
+        border-radius: 999px;
+        border: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.16));
+        background: var(--gd-surface-mid, rgba(30, 31, 32, 0.78));
+        backdrop-filter: var(--gd-glass-blur, none);
+        -webkit-backdrop-filter: var(--gd-glass-blur, none);
+        box-shadow: var(--gd-glass-shadow, 0 4px 16px rgba(0, 0, 0, 0.28));
+        color: var(--gd-on-surface, #e3e3e3);
+        font: 500 13px/1 "Google Sans", "Inter", system-ui, sans-serif;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition: border-color 140ms ease, background-color 140ms ease, transform 120ms ease;
+      }
+
+      #${WS_FIRST_RUN_SYNC_BTN_ID}:hover {
+        border-color: var(--gd-accent, #a8c7fa);
+        background: var(--gd-accent-bg, rgba(168, 199, 250, 0.2));
+        transform: translateY(-0.5px);
+      }
+
+      /* Per-bubble Sync action button styled natively alongside Copy & Edit */
+      .gd-bubble-sync-btn {
+        appearance: none;
+        height: 36px;
+        padding: 0 10px;
+        margin-right: 2px;
+        border-radius: 999px;
+        border: none;
+        background: transparent;
+        color: var(--gd-on-surface-muted, #c4c7c5);
+        font: 500 12.5px/1 "Google Sans", "Inter", system-ui, sans-serif;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        align-self: center;
+        vertical-align: middle;
+        flex-shrink: 0;
+        transition: background-color 140ms ease, color 140ms ease;
+      }
+
+      .gd-bubble-sync-btn svg {
+        stroke-width: 1.7;
+      }
+
+      .gd-bubble-sync-btn:hover {
+        background: color-mix(in srgb, var(--gd-on-surface, #e3e3e3) 10%, transparent);
+        color: var(--gd-on-surface, #e3e3e3);
+      }
+
+      #${WS_IMPORT_SUBHEAD_ID} {
+        margin: 8px 0 16px 0;
+        font-family: "Google Sans", "Inter", system-ui, -apple-system, sans-serif;
+        font-size: 22px;
+        font-weight: 400;
+        line-height: 1.3;
+        color: var(--gd-on-surface, #e3e3e3);
+      }
+
+      /* Theme & Glass-matched Barda Syncing section pinned at the TOP of Data Syncing */
+      #${WS_SYNC_PANEL_ID} {
+        margin: 18px 0 30px 0;
+        padding: 22px 24px;
+        border-radius: 20px;
+        background: var(--gd-surface-mid, rgba(30, 31, 32, 0.72));
+        backdrop-filter: var(--gd-glass-blur, none);
+        -webkit-backdrop-filter: var(--gd-glass-blur, none);
+        border: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.14));
+        box-shadow: var(--gd-glass-shadow, 0 8px 28px rgba(0, 0, 0, 0.28));
+        color: var(--gd-on-surface, #e3e3e3);
+        font-family: "Google Sans", "Inter", system-ui, -apple-system, sans-serif;
+        max-width: 780px;
+        width: 100%;
+        box-sizing: border-box;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-title {
+        font-size: 22px;
+        font-weight: 500;
+        margin: 0 0 6px 0;
+        color: var(--gd-on-surface, #e3e3e3);
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-desc {
+        font-size: 13.5px;
+        line-height: 1.5;
+        color: var(--gd-on-surface-muted, #c4c7c5);
+        margin: 0 0 16px 0;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-meta {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        flex-wrap: wrap;
+        gap: 8px;
+        padding: 10px 14px;
+        border-radius: 12px;
+        background: var(--gd-surface-low, rgba(0, 0, 0, 0.22));
+        border: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.1));
+        font-size: 12.5px;
+        color: var(--gd-on-surface-muted, #c4c7c5);
+        margin-bottom: 14px;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 8px;
+        margin-bottom: 12px;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-input {
+        flex: 1;
+        min-width: 240px;
+        height: 36px;
+        padding: 0 12px;
+        border-radius: 10px;
+        border: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.16));
+        background: var(--gd-surface-low, rgba(0, 0, 0, 0.28));
+        color: var(--gd-on-surface, #e3e3e3);
+        font: 400 13px/1.2 inherit;
+        outline: none;
+        box-sizing: border-box;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-input:focus {
+        border-color: var(--gd-accent, #a8c7fa);
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-btn {
+        appearance: none;
+        height: 36px;
+        padding: 0 16px;
+        border-radius: 999px;
+        border: 1px solid var(--gd-outline, rgba(255, 255, 255, 0.16));
+        background: var(--gd-surface-low, transparent);
+        color: var(--gd-on-surface, #e3e3e3);
+        font: 500 13px/1 inherit;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        transition: background-color 120ms ease, border-color 120ms ease;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-btn:hover {
+        background: var(--gd-accent-bg, rgba(168, 199, 250, 0.16));
+        border-color: var(--gd-accent, #a8c7fa);
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-btn.primary {
+        background: var(--gd-accent, #a8c7fa);
+        color: var(--gd-on-accent, #041e49);
+        border-color: transparent;
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-btn.primary:hover {
+        filter: brightness(1.06);
+      }
+
+      #${WS_SYNC_PANEL_ID} .gd-sync-status {
+        font-size: 12.5px;
+        color: var(--gd-on-surface-muted, #c4c7c5);
+        margin-top: 4px;
+        min-height: 18px;
+      }
     `;
   }
 
@@ -794,39 +1430,498 @@
     const nav = document.querySelector("side-navigation-v2, side-navigation-content");
     if (!nav) return;
 
-    const prevHidden = nav.querySelectorAll('[data-gd-folder-hidden="1"]');
-    if (!config.extFolders || !config.extHideFolderedChats) {
-      for (let i = 0; i < prevHidden.length; i++) {
-        prevHidden[i].removeAttribute("data-gd-folder-hidden");
-      }
-      return;
+    const prevFolderHidden = nav.querySelectorAll('[data-gd-folder-hidden="1"]');
+    for (let i = 0; i < prevFolderHidden.length; i++) {
+      prevFolderHidden[i].removeAttribute("data-gd-folder-hidden");
+    }
+    const prevSyncHidden = nav.querySelectorAll('[data-gd-sync-chat-hidden="1"]');
+    for (let i = 0; i < prevSyncHidden.length; i++) {
+      prevSyncHidden[i].removeAttribute("data-gd-sync-chat-hidden");
     }
 
-    const folderedIds = getAllFolderedChatIds();
+    const hideFoldered = !!(config.extFolders && config.extHideFolderedChats);
+    const folderedIds = hideFoldered ? getAllFolderedChatIds() : null;
     const links = nav.querySelectorAll('a[href*="/app/"]');
     for (let i = 0; i < links.length; i++) {
       const link = links[i];
       if (link.closest("#" + WS_SIDEBAR_ID)) continue;
       const cid = extractChatIdFromPath(link.getAttribute("href") || "");
-      const row = link.closest('.conversation-items-container, [data-test-id="conversation"], li') || link;
-      if (cid && folderedIds.has(cid)) {
+      if (!cid) continue;
+      const row = findSingleChatRow(link);
+      if (!row) continue;
+
+      const txt = (link.textContent || "").replace(/\s+/g, " ").trim();
+      if ((wsData.syncChatId && cid === wsData.syncChatId) || SYNC_VAULT_TITLE_RE.test(txt)) {
+        row.setAttribute("data-gd-sync-chat-hidden", "1");
+        continue;
+      }
+      if (hideFoldered && folderedIds && folderedIds.has(cid)) {
         row.setAttribute("data-gd-folder-hidden", "1");
-      } else {
-        row.removeAttribute("data-gd-folder-hidden");
       }
     }
   }
 
+  function refreshSyncPagePanelStatus(customStatus) {
+    const panel = document.getElementById(WS_SYNC_PANEL_ID);
+    if (!panel) return;
+    const vault = findSyncVaultChatInSidebar();
+    const linkedId = wsData.syncChatId || (vault && vault.id) || "";
+    const metaLabel = panel.querySelector("[data-gd-sync-meta-label]");
+    const openBtn = panel.querySelector("[data-gd-sync-open-btn]");
+    const statusEl = panel.querySelector(".gd-sync-status");
+    if (metaLabel) {
+      metaLabel.textContent = linkedId
+        ? "Linked Sync Chat: /app/" + linkedId
+        : "No Sync Chat linked yet — click Push Sync or paste an existing Sync Chat URL below";
+    }
+    if (openBtn) {
+      openBtn.disabled = !linkedId;
+      openBtn.style.opacity = linkedId ? "1" : "0.48";
+    }
+    if (typeof customStatus === "string" && statusEl) {
+      statusEl.textContent = customStatus;
+    }
+  }
+
+  function findImportPageMount() {
+    const main = document.querySelector("main, bard-sidenav-content, mat-sidenav-content");
+    if (!main) return null;
+    const headings = main.querySelectorAll("h1, h2, h3, [role='heading']");
+    let importMemHeading = null;
+    let importChatsHeading = null;
+    for (let i = 0; i < headings.length; i++) {
+      const el = headings[i];
+      if (el.id === WS_IMPORT_SUBHEAD_ID || el.closest("#" + WS_SYNC_PANEL_ID)) continue;
+      const t = (el.textContent || "").replace(/\s+/g, " ").trim().toLowerCase();
+      if (
+        el.getAttribute("data-gd-sync-page-heading") === "1" ||
+        t === "import memory to gemini" ||
+        t === "nhập bộ nhớ vào gemini"
+      ) {
+        importMemHeading = el;
+      } else if (t === "import chats" || t === "nhập cuộc trò chuyện") {
+        importChatsHeading = el;
+      }
+    }
+    // Always pin Barda Syncing right below the top page title (never at the bottom)
+    const topHeading = importMemHeading || importChatsHeading;
+    if (!topHeading) return null;
+
+    let headerNode = topHeading;
+    const headTextLen = (topHeading.textContent || "").trim().length;
+    while (headerNode.parentElement && headerNode.parentElement !== main) {
+      const parent = headerNode.parentElement;
+      if (parent.querySelector("textarea, input, button, #" + WS_SYNC_PANEL_ID)) break;
+      if (importChatsHeading && topHeading !== importChatsHeading && parent.contains(importChatsHeading)) break;
+      if ((parent.textContent || "").trim().length > headTextLen + 80) break;
+      const cs = window.getComputedStyle(parent);
+      const isRowFlex = cs.display.indexOf("flex") !== -1 && cs.flexDirection !== "column";
+      const isHeaderTag = parent.tagName === "HEADER" || /header|title/i.test(parent.className || "");
+      const isScrollCol = cs.overflowY === "auto" || cs.overflowY === "scroll";
+      if (isScrollCol || (!isRowFlex && !isHeaderTag)) break;
+      headerNode = parent;
+    }
+
+    if (!headerNode.parentElement) return null;
+    return {
+      parent: headerNode.parentElement,
+      after: headerNode,
+      topHeading: topHeading,
+      isImportMemTitle: !!importMemHeading,
+    };
+  }
+
+  function ensureDataSyncPageHeadings(mount, panel) {
+    if (mount.isImportMemTitle && mount.topHeading) {
+      if (mount.topHeading.getAttribute("data-gd-sync-page-heading") !== "1") {
+        mount.topHeading.setAttribute("data-gd-orig-title", (mount.topHeading.textContent || "").trim());
+        mount.topHeading.setAttribute("data-gd-sync-page-heading", "1");
+      }
+      if ((mount.topHeading.textContent || "").trim() !== "Data Syncing") {
+        mount.topHeading.textContent = "Data Syncing";
+      }
+      let subhead = document.getElementById(WS_IMPORT_SUBHEAD_ID);
+      if (!subhead) {
+        subhead = h("h2", {
+          id: WS_IMPORT_SUBHEAD_ID,
+          "data-gd-ui": "1",
+          text: "Import Data to Gemini",
+        });
+      }
+      if (subhead.parentElement !== mount.parent || subhead.previousSibling !== panel) {
+        mount.parent.insertBefore(subhead, panel.nextSibling);
+      }
+    }
+  }
+
+  function renderBardaSyncPageSection() {
+    const existing = document.getElementById(WS_SYNC_PANEL_ID);
+    const existingSub = document.getElementById(WS_IMPORT_SUBHEAD_ID);
+    const mount = findImportPageMount();
+    if (!mount) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      if (existingSub && existingSub.parentNode) existingSub.parentNode.removeChild(existingSub);
+      return;
+    }
+    if (existing && existing.isConnected) {
+      // Keep pinned right below the top heading even if Angular hydrates sections after us
+      if (existing.parentElement !== mount.parent || existing.previousSibling !== mount.after) {
+        mount.parent.insertBefore(existing, mount.after.nextSibling);
+      }
+      ensureDataSyncPageHeadings(mount, existing);
+      refreshSyncPagePanelStatus();
+      return;
+    }
+
+    const statusEl = h("div", {
+      className: "gd-sync-status",
+      text: "Backup stores themes, glassmorphism, folders, prompts & privacy preferences inside your private Gemini account.",
+    });
+
+    const urlInput = h("input", {
+      type: "text",
+      className: "gd-sync-input",
+      placeholder: "Paste Sync Chat URL or ID (e.g. https://gemini.google.com/app/...) to link & restore",
+      value: wsData.syncChatId ? "https://gemini.google.com/app/" + wsData.syncChatId : "",
+    });
+
+    const jsonInput = h("input", {
+      type: "file",
+      accept: "application/json,.json",
+      style: { display: "none" },
+      onChange: function () {
+        const f = jsonInput.files && jsonInput.files[0];
+        jsonInput.value = "";
+        if (!f) return;
+        importBackupFile(f, function (msg) {
+          refreshSyncPagePanelStatus(msg);
+        });
+      },
+    });
+
+    const metaLabel = h("span", { "data-gd-sync-meta-label": "1", text: "" });
+    const openChatBtn = h("button", {
+      type: "button",
+      className: "gd-sync-btn",
+      "data-gd-sync-open-btn": "1",
+      text: "Open Sync Chat",
+      onClick: function () {
+        openSyncVaultChat(function (msg) {
+          refreshSyncPagePanelStatus(msg);
+        });
+      },
+    });
+
+    const panel = h("section", { id: WS_SYNC_PANEL_ID, "data-gd-ui": "1" }, [
+      h("h2", { className: "gd-sync-title", text: "Barda Syncing" }),
+      h("p", {
+        className: "gd-sync-desc",
+        text: "Zero-server sync for your Barda preferences, themes, folders, and Prompt Library using a dedicated hidden [BARDA-SYNC-VAULT] chat or an offline JSON file.",
+      }),
+      h("div", { className: "gd-sync-meta" }, [metaLabel, openChatBtn]),
+      h("div", { className: "gd-sync-row" }, [
+        h("button", {
+          type: "button",
+          className: "gd-sync-btn primary",
+          text: "Push Sync",
+          onClick: function () {
+            pushSyncToChat(function (msg) {
+              refreshSyncPagePanelStatus(msg);
+            });
+          },
+        }),
+        h("button", {
+          type: "button",
+          className: "gd-sync-btn",
+          text: "Restore Sync",
+          onClick: function () {
+            const explicit = parseChatIdInput(urlInput.value);
+            restoreSyncFromChat(function (msg) {
+              refreshSyncPagePanelStatus(msg);
+            }, explicit);
+          },
+        }),
+        h("button", {
+          type: "button",
+          className: "gd-sync-btn",
+          text: "Export JSON",
+          onClick: function () {
+            refreshSyncPagePanelStatus(exportBackupFile());
+          },
+        }),
+        h("button", {
+          type: "button",
+          className: "gd-sync-btn",
+          text: "Import JSON",
+          onClick: function () {
+            jsonInput.click();
+          },
+        }),
+      ]),
+      h("div", { className: "gd-sync-row" }, [
+        urlInput,
+        h("button", {
+          type: "button",
+          className: "gd-sync-btn",
+          text: "Point & Restore",
+          onClick: function () {
+            const cid = parseChatIdInput(urlInput.value);
+            if (!cid) {
+              refreshSyncPagePanelStatus("Invalid chat URL or ID. Paste a link like https://gemini.google.com/app/...");
+              urlInput.focus();
+              return;
+            }
+            setLinkedSyncChatId(cid);
+            restoreSyncFromChat(function (msg) {
+              refreshSyncPagePanelStatus(msg);
+            }, cid);
+          },
+        }),
+      ]),
+      jsonInput,
+      statusEl,
+    ]);
+
+    mount.parent.insertBefore(panel, mount.after.nextSibling);
+    ensureDataSyncPageHeadings(mount, panel);
+    refreshSyncPagePanelStatus();
+  }
+
+  // --- First-Run Onboarding Sync Button next to Top-Right Secret / Temporary Chat ---
+  function isGeminiLoggedIn() {
+    if (location.hostname !== "gemini.google.com") return false;
+    const nav = document.querySelector("side-navigation-v2, side-navigation-content");
+    if (!nav) return false;
+    if (
+      document.querySelector(
+        'top-bar-actions a[href*="accounts.google.com"], header a[href*="accounts.google.com"], top-bar-actions a[href*="ServiceLogin"]'
+      )
+    ) {
+      return false;
+    }
+    return !!nav.querySelector(
+      'conversations-list, .conversations-container, [data-test-id="new-chat-button"], mat-icon[fonticon="settings"], button[aria-label*="Setting" i], button[aria-label*="Cài đặt" i]'
+    );
+  }
+
+  function findSecretChatButton() {
+    if (window.__GEMINI_DESKTOP_SPLIT_PANE__ === "right" || window.innerWidth < 460) return null;
+    const isNewChatRoute = /^\/(?:u\/\d+\/)?app\/?$/.test(location.pathname);
+    const candidates = document.querySelectorAll(
+      "top-bar-actions button, .top-bar-actions button, bard-header button, header button, bard-sidenav-content button, main button"
+    );
+    const rejectRe = /share|chia sẻ|more_vert|more options|tùy chọn|google account|tài khoản|sign in|đăng nhập|menu|close|settings|cài đặt/i;
+    const secretRe = /temporary|incognito|secret|ephemeral|tạm thời|ẩn danh|temp_chat|chat_dashed|masked/i;
+    let fallbackBtn = null;
+    let fallbackRight = -1;
+
+    for (let i = 0; i < candidates.length; i++) {
+      const btn = candidates[i];
+      if (
+        btn.id === WS_FIRST_RUN_SYNC_BTN_ID ||
+        btn.closest(
+          "side-navigation-v2, side-navigation-content, input-container, rich-textarea, #" +
+            WS_SYNC_PANEL_ID +
+            ", #" +
+            WS_HOST_ID
+        )
+      ) {
+        continue;
+      }
+      const rect = btn.getBoundingClientRect();
+      if (
+        rect.width < 22 ||
+        rect.width > 76 ||
+        rect.height < 22 ||
+        rect.height > 76 ||
+        rect.top < 0 ||
+        rect.top > 108 ||
+        rect.right < window.innerWidth - 220
+      ) {
+        continue;
+      }
+      const iconEl = btn.querySelector("mat-icon, .google-symbols");
+      const iconName = iconEl
+        ? (iconEl.getAttribute("fonticon") || iconEl.getAttribute("data-mat-icon-name") || iconEl.textContent || "")
+        : "";
+      const meta = [
+        btn.getAttribute("aria-label") || "",
+        btn.getAttribute("mattooltip") || "",
+        btn.getAttribute("title") || "",
+        btn.getAttribute("data-test-id") || "",
+        iconName,
+        btn.textContent || "",
+      ]
+        .join(" ")
+        .replace(/\s+/g, " ")
+        .trim();
+
+      if (rejectRe.test(meta)) continue;
+      if (btn.querySelector('img[src*="googleusercontent.com"], img[src*="ggpht.com"]')) continue;
+
+      if (secretRe.test(meta)) return btn;
+
+      // On /app new chat screen, the standalone top-right icon button is the Temporary/Secret chat button
+      if (
+        isNewChatRoute &&
+        (iconEl || btn.querySelector("svg")) &&
+        (btn.textContent || "").trim().length <= 24 &&
+        rect.right > fallbackRight
+      ) {
+        fallbackBtn = btn;
+        fallbackRight = rect.right;
+      }
+    }
+    return fallbackBtn;
+  }
+
+  function renderFirstRunSyncButton() {
+    const existing = document.getElementById(WS_FIRST_RUN_SYNC_BTN_ID);
+    if (!isFirstRunSyncPending() || !isGeminiLoggedIn()) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+    const secretBtn = findSecretChatButton();
+    if (!secretBtn) {
+      if (existing && existing.parentNode) existing.parentNode.removeChild(existing);
+      return;
+    }
+
+    let btn = existing;
+    if (!btn) {
+      btn = h(
+        "button",
+        {
+          type: "button",
+          id: WS_FIRST_RUN_SYNC_BTN_ID,
+          "data-gd-ui": "1",
+          title: "First-time Barda Sync — restore or back up themes, folders & prompts",
+          onClick: function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            openWorkspaceModal("syncHub");
+          },
+        },
+        [createSyncSvgIcon(15), h("span", { text: "Sync" })]
+      );
+      if (document.body) document.body.appendChild(btn);
+    }
+
+    const rect = secretBtn.getBoundingClientRect();
+    btn.style.top = Math.max(6, Math.round(rect.top + (rect.height - 34) / 2)) + "px";
+    btn.style.right = Math.max(12, Math.round(window.innerWidth - rect.left + 10)) + "px";
+  }
+
+  // --- Per-Bubble Sync Button next to Copy inside Sync Vault chats ---
+  const BUBBLE_COPY_BTN_SELECTOR =
+    'button[aria-label*="Copy" i], button[aria-label*="Sao chép" i], button[mattooltip*="Copy" i], button[data-test-id*="copy" i], button:has(mat-icon[fonticon="content_copy"]), button:has(mat-icon[data-mat-icon-name="content_copy"]), button:has(.google-symbols[data-mat-icon-name="content_copy"])';
+
+  function findCopyButtonForBubble(queryEl) {
+    if (!queryEl) return null;
+    const direct = queryEl.querySelector(BUBBLE_COPY_BTN_SELECTOR);
+    if (direct) return direct;
+    const parent = queryEl.parentElement;
+    if (
+      parent &&
+      !parent.querySelector("model-response") &&
+      parent.querySelectorAll("user-query").length <= 1
+    ) {
+      const inParent = parent.querySelector(BUBBLE_COPY_BTN_SELECTOR);
+      if (inParent) return inParent;
+    }
+    const nextSib = queryEl.nextElementSibling;
+    if (nextSib && nextSib.tagName !== "MODEL-RESPONSE" && !nextSib.querySelector("model-response")) {
+      const inSib = nextSib.querySelector(BUBBLE_COPY_BTN_SELECTOR);
+      if (inSib) return inSib;
+    }
+    return null;
+  }
+
+  function syncBubbleButtons() {
+    const queries = document.querySelectorAll('user-query, [data-message-author-role="user"]');
+    if (!queries.length) return;
+    const seen = new Set();
+    for (let i = 0; i < queries.length; i++) {
+      const q = queries[i];
+      if (seen.has(q)) continue;
+      seen.add(q);
+      if (q.closest("#" + WS_SYNC_PANEL_ID + ", #" + WS_HOST_ID)) continue;
+
+      const rawText = q.textContent || "";
+      if (!rawText.includes("SYNC-")) continue;
+      const parsed =
+        parseSyncPayloadFromText(rawText) ||
+        (q.innerText ? parseSyncPayloadFromText(q.innerText) : null);
+      if (!parsed) continue;
+
+      const copyBtn = findCopyButtonForBubble(q);
+      if (!copyBtn) continue;
+
+      let anchor = copyBtn;
+      if (
+        anchor.parentElement &&
+        anchor.parentElement.children.length === 1 &&
+        anchor.parentElement.tagName &&
+        anchor.parentElement.tagName.indexOf("-") !== -1
+      ) {
+        anchor = anchor.parentElement;
+      }
+      const actionBar = anchor.parentElement;
+      if (!actionBar) continue;
+
+      const existing = actionBar.querySelector('[data-gd-bubble-sync-btn="1"]');
+      if (existing) {
+        existing.__gdSyncBubbleEl = q;
+        continue;
+      }
+
+      const btn = h(
+        "button",
+        {
+          type: "button",
+          className: "gd-bubble-sync-btn",
+          "data-gd-bubble-sync-btn": "1",
+          "data-gd-ui": "1",
+          title: "Preview & restore Barda theme, folders & settings from this bubble",
+          onClick: function (ev) {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const targetEl = btn.__gdSyncBubbleEl || q;
+            const fresh =
+              parseSyncPayloadFromText(targetEl.textContent || "") ||
+              (targetEl.innerText ? parseSyncPayloadFromText(targetEl.innerText) : null);
+            if (!fresh) {
+              showMiniToast("Could not read sync payload from this message.");
+              return;
+            }
+            const curId = extractChatIdFromPath(location.pathname);
+            if (curId && wsData.syncChatId !== curId) {
+              setLinkedSyncChatId(curId);
+            }
+            openSyncConfirmModal(fresh, "Selected Backup Turn", null);
+          },
+        },
+        [createSyncSvgIcon(16), h("span", { text: "Sync" })]
+      );
+      btn.__gdSyncBubbleEl = q;
+      actionBar.insertBefore(btn, anchor);
+    }
+  }
+
+  function scheduleBubbleSyncScan() {
+    if (bubbleScanTimer) return;
+    bubbleScanTimer = window.setTimeout(function () {
+      bubbleScanTimer = 0;
+      syncBubbleButtons();
+    }, 220);
+  }
+
   function findSidebarInsertionPoint(nav) {
     if (!nav) return null;
-    // Prefer inserting cleanly right before Gemini's conversations list ("All" / "Recent")
+    // Wait for Gemini's conversations list so Folders mounts straight in place without jumping from the footer
     const convList = nav.querySelector("conversations-list, .conversations-container");
     if (convList && convList.parentElement) {
       return { parent: convList.parentElement, before: convList };
-    }
-    const overflow = nav.querySelector(".overflow-container, .sidenav-with-history-container");
-    if (overflow) {
-      return { parent: overflow, before: null };
     }
     return null;
   }
@@ -1351,6 +2446,210 @@
         overflow-y: auto;
         color: var(--m-muted);
       }
+
+      .ws-switch {
+        position: relative;
+        display: inline-block;
+        width: 40px;
+        height: 22px;
+        flex-shrink: 0;
+        cursor: pointer;
+      }
+
+      .ws-switch input {
+        opacity: 0;
+        width: 0;
+        height: 0;
+        position: absolute;
+      }
+
+      .ws-switch-track {
+        position: absolute;
+        inset: 0;
+        border-radius: 999px;
+        background: rgba(128, 128, 128, 0.28);
+        border: 1px solid var(--m-border);
+        transition: background-color 140ms ease, border-color 140ms ease;
+      }
+
+      .ws-switch-track::after {
+        content: "";
+        position: absolute;
+        left: 2px;
+        top: 2px;
+        width: 16px;
+        height: 16px;
+        border-radius: 50%;
+        background: var(--m-muted);
+        transition: transform 140ms ease, background-color 140ms ease;
+      }
+
+      .ws-switch input:checked + .ws-switch-track {
+        background: var(--m-accent-bg);
+        border-color: var(--m-accent);
+      }
+
+      .ws-switch input:checked + .ws-switch-track::after {
+        transform: translateX(18px);
+        background: var(--m-accent);
+      }
+
+      /* Mini CSS Theme & Workspace Sync Preview */
+      .ws-sync-mock {
+        display: flex;
+        height: 122px;
+        border-radius: 14px;
+        overflow: hidden;
+        box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+        background-size: 100% 100%;
+        background-repeat: no-repeat;
+      }
+
+      .ws-sync-mock-side {
+        width: 31%;
+        padding: 10px 9px;
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        overflow: hidden;
+      }
+
+      .ws-sync-mock-brand {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 10.5px;
+        font-weight: 600;
+        letter-spacing: 0.01em;
+      }
+
+      .ws-sync-mock-fitem {
+        display: flex;
+        align-items: center;
+        gap: 5px;
+        font-size: 9.5px;
+        opacity: 0.9;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .ws-sync-mock-line {
+        height: 3px;
+        border-radius: 999px;
+        opacity: 0.42;
+      }
+
+      .ws-sync-mock-main {
+        flex: 1;
+        padding: 9px 12px;
+        display: flex;
+        flex-direction: column;
+        justify-content: space-between;
+        min-width: 0;
+      }
+
+      .ws-sync-mock-top {
+        display: flex;
+        justify-content: flex-end;
+      }
+
+      .ws-sync-mock-badge {
+        font-size: 9.5px;
+        font-weight: 500;
+        padding: 2px 8px;
+        border-radius: 999px;
+        white-space: nowrap;
+      }
+
+      .ws-sync-mock-bubble {
+        align-self: flex-end;
+        padding: 5px 10px;
+        border-radius: 11px;
+        max-width: 84%;
+        line-height: 1.25;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+
+      .ws-sync-mock-ai {
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        max-width: 72%;
+      }
+
+      .ws-sync-mock-pill {
+        height: 20px;
+        border-radius: 999px;
+        padding: 0 7px 0 10px;
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        font-size: 9px;
+      }
+
+      .ws-sync-grid {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+
+      .ws-sync-stat {
+        padding: 9px 11px;
+        border-radius: 12px;
+        background: var(--m-input);
+        border: 1px solid var(--m-border);
+        display: flex;
+        flex-direction: column;
+        gap: 4px;
+        min-width: 0;
+      }
+
+      .ws-sync-stat-label {
+        font-size: 10.5px;
+        text-transform: uppercase;
+        letter-spacing: 0.04em;
+        color: var(--m-muted);
+      }
+
+      .ws-sync-stat-val {
+        font-size: 12.5px;
+        font-weight: 500;
+        color: var(--m-text);
+        display: flex;
+        align-items: center;
+        gap: 6px;
+        flex-wrap: wrap;
+      }
+
+      .ws-swatch-row {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+      }
+
+      .ws-swatch {
+        width: 13px;
+        height: 13px;
+        border-radius: 50%;
+        border: 1px solid rgba(255, 255, 255, 0.25);
+        display: inline-block;
+        flex-shrink: 0;
+      }
+
+      .ws-tag-pill {
+        display: inline-flex;
+        align-items: center;
+        gap: 5px;
+        padding: 2px 8px;
+        border-radius: 999px;
+        font-size: 11px;
+        border: 1px solid var(--m-border);
+        background: var(--m-card);
+        color: var(--m-text);
+      }
     `;
   }
 
@@ -1530,6 +2829,38 @@
         h("div", { className: "ws-row" }, [
           h("span", { className: "ws-sub", text: "Folder color" }),
           h("div", { className: "ws-color-dots" }, colorDots),
+        ]),
+      ])
+    );
+
+    // Hide foldered chats toggle right inside Manage Folders (stays 2-way synced with Extensions)
+    const hideFolderedCheckbox = h("input", {
+      type: "checkbox",
+      onChange: function () {
+        const checked = !!hideFolderedCheckbox.checked;
+        config.extHideFolderedChats = checked;
+        applyHideFolderedChats();
+        const bridge = window.__GEMINI_DESKTOP_HUD_BRIDGE__;
+        if (bridge && typeof bridge.updatePrefs === "function") {
+          bridge.updatePrefs({ extHideFolderedChats: checked });
+        }
+      },
+    });
+    hideFolderedCheckbox.checked = !!config.extHideFolderedChats;
+    bodyEl.appendChild(
+      h("div", { className: "ws-card" }, [
+        h("div", { className: "ws-row" }, [
+          h("div", { style: { flex: "1", minWidth: "0" } }, [
+            h("div", { className: "ws-name", text: 'Hide foldered chats from "All"' }),
+            h("div", {
+              className: "ws-sub",
+              text: "Automatically hide chats in the bottom list once placed inside a folder",
+            }),
+          ]),
+          h("label", { className: "ws-switch" }, [
+            hideFolderedCheckbox,
+            h("span", { className: "ws-switch-track" }),
+          ]),
         ]),
       ])
     );
@@ -2025,32 +3356,413 @@
     renderPromptList();
   }
 
-  function renderSyncConfirmBody(bodyEl) {
-    if (!pendingSyncRestore || !pendingSyncRestore.payload) return;
-    const pl = pendingSyncRestore.payload;
-    const when = pl.ts ? new Date(pl.ts).toLocaleString() : "unknown time";
-    const fCount = Array.isArray(pl.folders) ? pl.folders.length : 0;
-    const pCount = Array.isArray(pl.prompts) ? pl.prompts.length : 0;
-    const tCount =
-      pl.prefs && Array.isArray(pl.prefs.savedThemes) ? pl.prefs.savedThemes.length : 0;
+  function formatFontDisplayName(ff) {
+    const clean = String(ff || "").trim();
+    if (!clean) return "Default";
+    return clean.split(",")[0].replace(/['"]/g, "").trim() || "Default";
+  }
+
+  function renderSyncHubBody(bodyEl) {
+    const vault = findSyncVaultChatInSidebar();
+    const linkedId = wsData.syncChatId || (vault && vault.id) || "";
+    const statusEl = h("div", {
+      className: "ws-sub",
+      text: "Sync themes, glassmorphism, folders, prompts & privacy settings via your private [BARDA-SYNC-VAULT] chat or JSON.",
+    });
+
+    const urlInput = h("input", {
+      type: "text",
+      className: "ws-input ws-search",
+      placeholder: "Paste Sync Chat URL or ID to link & restore...",
+      value: linkedId ? "https://gemini.google.com/app/" + linkedId : "",
+    });
+
+    const jsonInput = h("input", {
+      type: "file",
+      accept: "application/json,.json",
+      style: { display: "none" },
+      onChange: function () {
+        const f = jsonInput.files && jsonInput.files[0];
+        jsonInput.value = "";
+        if (!f) return;
+        importBackupFile(f, function (msg) {
+          statusEl.textContent = msg;
+        });
+      },
+    });
 
     bodyEl.appendChild(
       h("div", { className: "ws-card" }, [
-        h("div", { className: "ws-name", text: "Sync Backup Found in Current Chat" }),
-        h("div", { className: "ws-sub", text: "Saved at: " + when }),
-        h("div", {
-          className: "ws-sub",
-          style: { color: "var(--m-text)", marginTop: "4px" },
-          text:
-            "Contains " +
-            fCount +
-            " folders, " +
-            pCount +
-            " prompts, " +
-            tCount +
-            " custom saved themes, plus your Theme, Layout & Privacy settings.",
+        h("div", { className: "ws-row" }, [
+          h("div", {
+            className: "ws-sub",
+            text: linkedId
+              ? "Detected Sync Chat: /app/" + linkedId
+              : "First-time setup — restore from an existing backup or push your current setup.",
+          }),
+          linkedId
+            ? h("button", {
+                type: "button",
+                className: "ws-btn",
+                text: "Open Chat",
+                onClick: function () {
+                  closeWorkspaceModal();
+                  openSyncVaultChat();
+                },
+              })
+            : null,
+        ]),
+        h("div", { className: "ws-toolbar" }, [
+          h("button", {
+            type: "button",
+            className: "ws-btn primary",
+            text: "Restore Sync",
+            onClick: function () {
+              const explicit = parseChatIdInput(urlInput.value);
+              restoreSyncFromChat(function (msg) {
+                statusEl.textContent = msg;
+              }, explicit);
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "ws-btn",
+            text: "Push Sync",
+            onClick: function () {
+              closeWorkspaceModal();
+              pushSyncToChat(function (msg) {
+                refreshSyncPagePanelStatus(msg);
+              });
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "ws-btn",
+            text: "Import JSON",
+            onClick: function () {
+              jsonInput.click();
+            },
+          }),
+          h("button", {
+            type: "button",
+            className: "ws-btn",
+            text: "Export JSON",
+            onClick: function () {
+              statusEl.textContent = exportBackupFile();
+            },
+          }),
+        ]),
+        h("div", { className: "ws-toolbar" }, [
+          urlInput,
+          h("button", {
+            type: "button",
+            className: "ws-btn",
+            text: "Point & Restore",
+            onClick: function () {
+              const cid = parseChatIdInput(urlInput.value);
+              if (!cid) {
+                statusEl.textContent = "Paste a valid Gemini chat URL or ID first.";
+                urlInput.focus();
+                return;
+              }
+              setLinkedSyncChatId(cid);
+              restoreSyncFromChat(function (msg) {
+                statusEl.textContent = msg;
+              }, cid);
+            },
+          }),
+        ]),
+        jsonInput,
+        statusEl,
+      ])
+    );
+  }
+
+  function renderSyncConfirmBody(bodyEl) {
+    if (!pendingSyncRestore || !pendingSyncRestore.payload) return;
+    const pl = pendingSyncRestore.payload;
+    const sourceLabel = pendingSyncRestore.sourceLabel || "Sync Vault";
+    const when = pl.ts ? new Date(pl.ts).toLocaleString() : "unknown time";
+    const folders = Array.isArray(pl.folders) ? pl.folders : [];
+    const prompts = Array.isArray(pl.prompts) ? pl.prompts : [];
+    const rawPrefs = pl.prefs && typeof pl.prefs === "object" ? pl.prefs : {};
+    const hasPrefsSnapshot = Object.keys(rawPrefs).length > 0;
+    const tCount = Array.isArray(rawPrefs.savedThemes) ? rawPrefs.savedThemes.length : 0;
+
+    let totalFolderChats = 0;
+    for (let i = 0; i < folders.length; i++) {
+      if (folders[i] && Array.isArray(folders[i].chats)) {
+        totalFolderChats += folders[i].chats.length;
+      }
+    }
+
+    const bridge = window.__GEMINI_DESKTOP_HUD_BRIDGE__;
+    const resolved =
+      bridge && typeof bridge.resolvePaletteForPrefs === "function"
+        ? bridge.resolvePaletteForPrefs(rawPrefs)
+        : {
+            palette: {
+              isLight: false,
+              bg: "#131314",
+              surfaceLow: "#1e1f20",
+              surfaceMid: "#282a2c",
+              text: "#e3e3e3",
+              muted: "#c4c7c5",
+              accent: "#a8c7fa",
+              accentText: "#062e6f",
+              border: "rgba(255,255,255,0.12)",
+              userBubble: "#282a2c",
+            },
+            themeName: rawPrefs.theme || "Default",
+            meshBg: "",
+            glassOn: rawPrefs.glassyEffect !== false,
+            blurPx: rawPrefs.glassBlur || 16,
+          };
+
+    const pal = resolved.palette;
+    const glassOn = !!resolved.glassOn;
+    const blurPx = resolved.blurPx || 16;
+    const fontSize = typeof rawPrefs.fontSize === "number" ? rawPrefs.fontSize : 16;
+    const fontName = formatFontDisplayName(rawPrefs.fontFamily);
+    const chatWidthNum = typeof rawPrefs.chatWidth === "number" ? rawPrefs.chatWidth : 760;
+    const chatWidthLabel = chatWidthNum >= 1640 ? "Full (100%)" : chatWidthNum + "px";
+    const antiPeeking = !!rawPrefs.antiPeeking;
+
+    // 1. Mini CSS-drawn visual preview of the backup's theme, glass, font & folders
+    const sideChildren = [
+      h("div", { className: "ws-sync-mock-brand", style: { color: pal.text } }, [
+        h("span", {
+          style: {
+            width: "7px",
+            height: "7px",
+            borderRadius: "50%",
+            backgroundColor: pal.accent,
+            display: "inline-block",
+            flexShrink: "0",
+          },
         }),
-        h("div", { className: "ws-toolbar", style: { justifyContent: "flex-end", marginTop: "8px" } }, [
+        h("span", { text: "Barda" }),
+      ]),
+    ];
+
+    const previewFolders = folders.slice(0, 3);
+    for (let i = 0; i < previewFolders.length; i++) {
+      const f = previewFolders[i];
+      if (!f || !f.name) continue;
+      sideChildren.push(
+        h("div", { className: "ws-sync-mock-fitem", style: { color: pal.text } }, [
+          h("span", {
+            style: {
+              width: "6px",
+              height: "6px",
+              borderRadius: "50%",
+              backgroundColor: f.color || pal.accent,
+              flexShrink: "0",
+            },
+          }),
+          h("span", {
+            style: { overflow: "hidden", textOverflow: "ellipsis" },
+            text: f.name,
+          }),
+        ])
+      );
+    }
+
+    const fillerLines = Math.max(2, 4 - previewFolders.length);
+    for (let i = 0; i < fillerLines; i++) {
+      sideChildren.push(
+        h("div", {
+          className: "ws-sync-mock-line",
+          style: {
+            width: (antiPeeking ? 88 : 62 + ((i * 19) % 30)) + "%",
+            backgroundColor: pal.muted,
+          },
+        })
+      );
+    }
+
+    const mockSideBg = glassOn
+      ? hexToRgba(pal.surfaceLow, pal.isLight ? 0.78 : 0.7)
+      : pal.surfaceLow;
+    const mockBubbleBg = glassOn
+      ? hexToRgba(pal.userBubble, pal.isLight ? 0.86 : 0.8)
+      : pal.userBubble;
+    const mockPillBg = glassOn
+      ? hexToRgba(pal.surfaceMid, pal.isLight ? 0.82 : 0.72)
+      : pal.surfaceMid;
+
+    const previewSampleSize = Math.max(10, Math.min(15, Math.round(fontSize * 0.76))) + "px";
+
+    const miniMockup = h(
+      "div",
+      {
+        className: "ws-sync-mock",
+        style: {
+          backgroundColor: pal.bg,
+          backgroundImage: resolved.meshBg || "none",
+          border: "1px solid " + pal.border,
+          color: pal.text,
+        },
+      },
+      [
+        h(
+          "div",
+          {
+            className: "ws-sync-mock-side",
+            style: {
+              backgroundColor: mockSideBg,
+              borderRight: "1px solid " + pal.border,
+            },
+          },
+          sideChildren
+        ),
+        h("div", { className: "ws-sync-mock-main" }, [
+          h("div", { className: "ws-sync-mock-top" }, [
+            h("span", {
+              className: "ws-sync-mock-badge",
+              style: {
+                backgroundColor: mockPillBg,
+                border: "1px solid " + pal.border,
+                color: pal.text,
+              },
+              text: resolved.themeName + (glassOn ? " · Glass" : ""),
+            }),
+          ]),
+          h("div", {
+            className: "ws-sync-mock-bubble",
+            style: {
+              backgroundColor: mockBubbleBg,
+              border: "1px solid " + pal.border,
+              color: pal.text,
+              fontSize: previewSampleSize,
+              fontFamily: rawPrefs.fontFamily || "inherit",
+            },
+            text: "Aa · " + fontSize + "px · " + fontName,
+          }),
+          h("div", { className: "ws-sync-mock-ai" }, [
+            h("div", {
+              className: "ws-sync-mock-line",
+              style: { width: "92%", backgroundColor: pal.text, opacity: "0.52" },
+            }),
+            h("div", {
+              className: "ws-sync-mock-line",
+              style: { width: "68%", backgroundColor: pal.muted, opacity: "0.42" },
+            }),
+          ]),
+          h(
+            "div",
+            {
+              className: "ws-sync-mock-pill",
+              style: {
+                backgroundColor: mockPillBg,
+                border: "1px solid " + pal.border,
+                color: pal.muted,
+              },
+            },
+            [
+              h("span", { text: "Ask Gemini · " + chatWidthLabel }),
+              h("span", {
+                style: {
+                  width: "9px",
+                  height: "9px",
+                  borderRadius: "50%",
+                  backgroundColor: pal.accent,
+                  display: "inline-block",
+                },
+              }),
+            ]
+          ),
+        ]),
+      ]
+    );
+
+    // 2. Folder pills & active feature tags
+    const folderPills = folders.slice(0, 6).map(function (f) {
+      const cnt = Array.isArray(f.chats) ? f.chats.length : 0;
+      return h("span", { className: "ws-tag-pill" }, [
+        h("span", {
+          style: {
+            width: "7px",
+            height: "7px",
+            borderRadius: "50%",
+            backgroundColor: f.color || pal.accent,
+            display: "inline-block",
+          },
+        }),
+        h("span", { text: f.name + " (" + cnt + ")" }),
+      ]);
+    });
+    if (folders.length > 6) {
+      folderPills.push(h("span", { className: "ws-tag-pill", text: "+" + (folders.length - 6) + " more" }));
+    }
+
+    const modeTags = [];
+    if (glassOn) modeTags.push("Glass " + blurPx + "px");
+    if (rawPrefs.extHideFolderedChats) modeTags.push("Hide Foldered");
+    if (antiPeeking) modeTags.push("Anti-Peeking");
+    if (rawPrefs.extWatermarkRemover) modeTags.push("Watermark Remover");
+    if (rawPrefs.focusMode) modeTags.push("Focus Mode");
+    if (typeof rawPrefs.customCss === "string" && rawPrefs.customCss.trim()) modeTags.push("Custom CSS");
+
+    bodyEl.appendChild(
+      h("div", { className: "ws-card" }, [
+        h("div", { className: "ws-row" }, [
+          h("div", { className: "ws-name", text: sourceLabel }),
+          h("span", { className: "ws-sub", text: when }),
+        ]),
+        hasPrefsSnapshot
+          ? miniMockup
+          : h("div", {
+              className: "ws-sub",
+              text: "Legacy backup without theme preferences — will restore folders & prompts only.",
+            }),
+        h("div", { className: "ws-sync-grid" }, [
+          h("div", { className: "ws-sync-stat" }, [
+            h("div", { className: "ws-sync-stat-label", text: "Theme & Colors" }),
+            h("div", { className: "ws-sync-stat-val" }, [
+              h("span", { text: resolved.themeName }),
+              h("span", { className: "ws-swatch-row" }, [
+                h("span", { className: "ws-swatch", title: "Background " + pal.bg, style: { backgroundColor: pal.bg } }),
+                h("span", { className: "ws-swatch", title: "Surface " + pal.surfaceMid, style: { backgroundColor: pal.surfaceMid } }),
+                h("span", { className: "ws-swatch", title: "Accent " + pal.accent, style: { backgroundColor: pal.accent } }),
+              ]),
+            ]),
+          ]),
+          h("div", { className: "ws-sync-stat" }, [
+            h("div", { className: "ws-sync-stat-label", text: "Typography & Layout" }),
+            h("div", {
+              className: "ws-sync-stat-val",
+              text: fontName + " · " + fontSize + "px · " + chatWidthLabel,
+            }),
+          ]),
+          h("div", { className: "ws-sync-stat" }, [
+            h("div", { className: "ws-sync-stat-label", text: "Folders" }),
+            h("div", {
+              className: "ws-sync-stat-val",
+              text: folders.length + " folders · " + totalFolderChats + " chats",
+            }),
+          ]),
+          h("div", { className: "ws-sync-stat" }, [
+            h("div", { className: "ws-sync-stat-label", text: "Library & Themes" }),
+            h("div", {
+              className: "ws-sync-stat-val",
+              text: prompts.length + " prompts · " + tCount + " saved themes",
+            }),
+          ]),
+        ]),
+        folderPills.length > 0
+          ? h("div", { className: "ws-chips" }, folderPills)
+          : null,
+        modeTags.length > 0
+          ? h(
+              "div",
+              { className: "ws-chips" },
+              modeTags.map(function (tag) {
+                return h("span", { className: "ws-tag-pill", text: tag });
+              })
+            )
+          : null,
+        h("div", { className: "ws-toolbar", style: { justifyContent: "flex-end", marginTop: "6px" } }, [
           h("button", {
             type: "button",
             className: "ws-btn",
@@ -2060,14 +3772,24 @@
           h("button", {
             type: "button",
             className: "ws-btn primary",
-            text: "Apply Restore",
+            text: "Confirm & Apply Sync",
             onClick: function () {
               const cb = pendingSyncRestore.callback;
               applySyncPayloadObject(pl);
               closeWorkspaceModal();
+              const showedReminder = markFirstRunSyncDone();
               const msg =
-                "Restored from chat (" + fCount + " folders, " + pCount + " prompts, " + tCount + " themes).";
-              showMiniToast(msg);
+                "Restored " +
+                resolved.themeName +
+                " (" +
+                folders.length +
+                " folders, " +
+                prompts.length +
+                " prompts).";
+              if (!showedReminder) {
+                showMiniToast(msg);
+              }
+              refreshSyncPagePanelStatus(msg);
               if (cb) cb(msg);
             },
           }),
@@ -2086,18 +3808,44 @@
         ? "Chat Folders"
         : activeModal === "prompts"
         ? "Prompt Library"
-        : "Restore Sync Backup";
+        : activeModal === "syncHub"
+        ? "Barda Syncing"
+        : "Sync Preview & Confirm";
     const kbdText =
       activeModal === "folders"
         ? "Ctrl + Shift + F"
         : activeModal === "prompts"
         ? "Ctrl + Shift + P"
-        : "Chat Sync";
+        : activeModal === "syncHub"
+        ? "First-Run Setup"
+        : "Preview";
 
     const bodyEl = h("div", { className: "ws-body" });
     if (activeModal === "folders") renderFoldersModalBody(bodyEl);
     else if (activeModal === "prompts") renderPromptsModalBody(bodyEl);
+    else if (activeModal === "syncHub") renderSyncHubBody(bodyEl);
     else if (activeModal === "syncConfirm") renderSyncConfirmBody(bodyEl);
+
+    const footerLeft =
+      activeModal === "syncHub"
+        ? h("button", {
+            type: "button",
+            className: "ws-btn",
+            text: "Later (Hide button)",
+            onClick: function () {
+              closeWorkspaceModal();
+              markFirstRunSyncDone("Hidden! You can sync anytime in Settings → Data Syncing.");
+            },
+          })
+        : h("span", {
+            className: "ws-sub",
+            text:
+              activeModal === "folders"
+                ? "Folders are synced via Settings → Data Syncing"
+                : activeModal === "prompts"
+                ? "Stored locally · 0 cloud dependencies"
+                : "Local wallpaper files are kept untouched",
+          });
 
     const dialog = h(
       "div",
@@ -2116,15 +3864,7 @@
         ]),
         bodyEl,
         h("div", { className: "ws-footer" }, [
-          h("span", {
-            className: "ws-sub",
-            text:
-              activeModal === "folders"
-                ? "Folders are stored locally & synced via Extensions → Chat Sync"
-                : activeModal === "prompts"
-                ? "Stored locally · 0 cloud dependencies"
-                : "Local wallpapers are kept untouched",
-          }),
+          footerLeft,
           h("button", {
             type: "button",
             className: "ws-btn",
@@ -2151,6 +3891,7 @@
   }
 
   function openWorkspaceModal(kind) {
+    syncConfigFromBridge();
     activeModal = kind;
     if (kind !== "prompts") {
       fillingPrompt = null;
@@ -2203,28 +3944,62 @@
       sidebarRenderTimer = 0;
       renderSidebarFolders();
       applyHideFolderedChats();
+      renderBardaSyncPageSection();
+      renderFirstRunSyncButton();
+      syncBubbleButtons();
     }, 100);
   }
 
   function startObserver() {
     if (sidebarObserver) sidebarObserver.disconnect();
     sidebarObserver = new MutationObserver(function (mutations) {
-      if (!config.extFolders && !config.extPromptLibrary) return;
+      let needSidebar = false;
+      let needBubbles = false;
       for (let i = 0; i < mutations.length; i++) {
-        const t = mutations[i].target;
+        const m = mutations[i];
+        const t = m.target;
         if (!t || t.nodeType !== 1) continue;
         if (
           t.id === WS_SIDEBAR_ID ||
           t.id === WS_HOST_ID ||
-          (t.closest && t.closest("#" + WS_SIDEBAR_ID + ", #" + WS_HOST_ID + ", conversation-container, infinite-scroller"))
+          t.id === WS_SYNC_PANEL_ID ||
+          t.id === WS_FIRST_RUN_SYNC_BTN_ID ||
+          (t.closest &&
+            t.closest(
+              "#" +
+                WS_SIDEBAR_ID +
+                ", #" +
+                WS_HOST_ID +
+                ", #" +
+                WS_SYNC_PANEL_ID +
+                ", #" +
+                WS_FIRST_RUN_SYNC_BTN_ID
+            ))
         ) {
           continue;
         }
-        if (t.closest && t.closest("side-navigation-v2, side-navigation-content, bard-sidenav")) {
-          scheduleSidebarSync();
-          return;
+        // Keep zero overhead during AI streaming: ignore model-response, only catch user-query sync turns
+        if (t.closest && t.closest("model-response, message-content")) {
+          continue;
+        }
+        if (t.closest && t.closest("conversation-container, infinite-scroller")) {
+          if (t.closest("user-query") || (m.addedNodes && m.addedNodes.length > 0 && t.querySelector && t.querySelector("user-query"))) {
+            needBubbles = true;
+          }
+          continue;
+        }
+        if (
+          t.closest &&
+          t.closest(
+            "side-navigation-v2, side-navigation-content, bard-sidenav, top-bar-actions, bard-header, main, bard-sidenav-content, mat-sidenav-content"
+          )
+        ) {
+          needSidebar = true;
+          break;
         }
       }
+      if (needSidebar) scheduleSidebarSync();
+      else if (needBubbles) scheduleBubbleSyncScan();
     });
     sidebarObserver.observe(document.body || document.documentElement, {
       childList: true,
@@ -2233,9 +4008,13 @@
   }
 
   function onNavClick() {
-    if (config.extFolders) scheduleSidebarSync();
+    scheduleSidebarSync();
+  }
+  function onWindowResize() {
+    renderFirstRunSyncButton();
   }
   window.addEventListener("popstate", onNavClick);
+  window.addEventListener("resize", onWindowResize);
   document.addEventListener("click", onNavClick, true);
 
   window.__GEMINI_DESKTOP_WORKSPACE__ = {
@@ -2265,8 +4044,13 @@
     openPromptsModal: function () {
       openWorkspaceModal("prompts");
     },
+    openSyncHubModal: function () {
+      openWorkspaceModal("syncHub");
+    },
     pushSyncToChat: pushSyncToChat,
     restoreSyncFromChat: restoreSyncFromChat,
+    openSyncVaultChat: openSyncVaultChat,
+    openDataSyncingPage: openDataSyncingPage,
     exportBackupFile: exportBackupFile,
     importBackupFile: importBackupFile,
   };
@@ -2276,10 +4060,15 @@
     window.removeEventListener("keydown", onKeyDown, true);
     window.removeEventListener("storage", onStorageSync);
     window.removeEventListener("popstate", onNavClick);
+    window.removeEventListener("resize", onWindowResize);
     document.removeEventListener("click", onNavClick, true);
     if (sidebarRenderTimer) {
       window.clearTimeout(sidebarRenderTimer);
       sidebarRenderTimer = 0;
+    }
+    if (bubbleScanTimer) {
+      window.clearTimeout(bubbleScanTimer);
+      bubbleScanTimer = 0;
     }
     if (sidebarObserver) {
       sidebarObserver.disconnect();
@@ -2287,23 +4076,84 @@
     }
     const oldBar = document.getElementById(WS_SIDEBAR_ID);
     if (oldBar && oldBar.parentNode) oldBar.parentNode.removeChild(oldBar);
+    const oldSyncPanel = document.getElementById(WS_SYNC_PANEL_ID);
+    if (oldSyncPanel && oldSyncPanel.parentNode) oldSyncPanel.parentNode.removeChild(oldSyncPanel);
+    const oldSubhead = document.getElementById(WS_IMPORT_SUBHEAD_ID);
+    if (oldSubhead && oldSubhead.parentNode) oldSubhead.parentNode.removeChild(oldSubhead);
+    const renamedHeads = document.querySelectorAll('[data-gd-sync-page-heading="1"]');
+    for (let i = 0; i < renamedHeads.length; i++) {
+      const orig = renamedHeads[i].getAttribute("data-gd-orig-title");
+      if (orig) renamedHeads[i].textContent = orig;
+      renamedHeads[i].removeAttribute("data-gd-sync-page-heading");
+      renamedHeads[i].removeAttribute("data-gd-orig-title");
+    }
+    const oldFirstSync = document.getElementById(WS_FIRST_RUN_SYNC_BTN_ID);
+    if (oldFirstSync && oldFirstSync.parentNode) oldFirstSync.parentNode.removeChild(oldFirstSync);
+    const oldBubbleBtns = document.querySelectorAll('[data-gd-bubble-sync-btn="1"]');
+    for (let i = 0; i < oldBubbleBtns.length; i++) {
+      if (oldBubbleBtns[i].parentNode) oldBubbleBtns[i].parentNode.removeChild(oldBubbleBtns[i]);
+    }
     const oldHost = document.getElementById(WS_HOST_ID);
     if (oldHost && oldHost.parentNode) oldHost.parentNode.removeChild(oldHost);
     const oldStyle = document.getElementById(WS_STYLE_ID);
     if (oldStyle && oldStyle.parentNode) oldStyle.parentNode.removeChild(oldStyle);
     const oldToast = document.getElementById("gd-ws-toast");
     if (oldToast && oldToast.parentNode) oldToast.parentNode.removeChild(oldToast);
-    const hidden = document.querySelectorAll('[data-gd-folder-hidden="1"]');
-    for (let i = 0; i < hidden.length; i++) hidden[i].removeAttribute("data-gd-folder-hidden");
+    const hidden = document.querySelectorAll('[data-gd-folder-hidden="1"], [data-gd-sync-chat-hidden="1"]');
+    for (let i = 0; i < hidden.length; i++) {
+      hidden[i].removeAttribute("data-gd-folder-hidden");
+      hidden[i].removeAttribute("data-gd-sync-chat-hidden");
+    }
     window.__GEMINI_DESKTOP_WORKSPACE_INSTALLED__ = false;
   };
+
+  function checkPendingRestoreAfterNavigation() {
+    let pendingId = "";
+    try {
+      pendingId = sessionStorage.getItem(PENDING_RESTORE_KEY) || "";
+    } catch (_) {}
+    if (!pendingId) return;
+    const curId = extractChatIdFromPath(location.pathname);
+    if (curId !== pendingId) return;
+    try {
+      sessionStorage.removeItem(PENDING_RESTORE_KEY);
+    } catch (_) {}
+    showMiniToast("Reading Barda Sync backup...");
+    pollUntil(
+      function () {
+        return scanLatestSyncFromCurrentChat();
+      },
+      250,
+      8000,
+      function (found) {
+        setLinkedSyncChatId(curId);
+        openSyncConfirmModal(found, "Sync Vault Chat", null);
+      },
+      function () {
+        showMiniToast("Could not detect backup automatically — scroll to latest turn & click Restore Sync.");
+      }
+    );
+  }
 
   function init() {
     syncConfigFromBridge();
     ensurePageStyle();
-    renderSidebarFolders();
-    applyHideFolderedChats();
-    startObserver();
+    // Defer initial sidebar DOM hydration off the critical cold-start paint frame
+    const hydrate = function () {
+      if (!window.__GEMINI_DESKTOP_WORKSPACE_INSTALLED__) return;
+      renderSidebarFolders();
+      applyHideFolderedChats();
+      renderBardaSyncPageSection();
+      renderFirstRunSyncButton();
+      syncBubbleButtons();
+      startObserver();
+      checkPendingRestoreAfterNavigation();
+    };
+    if (typeof window.requestIdleCallback === "function") {
+      window.requestIdleCallback(hydrate, { timeout: 300 });
+    } else {
+      window.setTimeout(hydrate, 160);
+    }
   }
 
   if (document.readyState === "loading") {

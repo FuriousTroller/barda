@@ -2,6 +2,26 @@
 
 All notable changes to **Barda** are documented in this file.
 
+## [1.0.1] - 2026-12-14
+
+First stable release of **Barda** — featuring zero-server account sync with visual CSS preview, per-bubble rollback, opt-in system tray mode, and a redesigned repository showcase.
+
+### Zero-Server Account Sync (`Settings → Data Syncing`)
+- **Hidden `[BARDA-SYNC-VAULT]` Chat Sync**: Back up and restore your themes, glassmorphism settings, chat folders, Prompt Library, and privacy preferences inside a dedicated hidden Gemini chat (`---BARDA-SYNC-B64-V1---` UTF-8 Base64 encoding, backward-compatible with legacy raw-JSON backups) — zero external servers or extra logins required.
+- **Native `Data Syncing` Page**: Renamed Gemini's Settings → *Import memory to Gemini* to **`Data Syncing`** and pinned the theme- and glassmorphism-matched **Barda Syncing** card directly at the top above Google's native *Import Data to Gemini* and *Import chats* sections, complete with **Open Sync Chat**, **Push Sync**, **Restore Sync**, **Export/Import JSON**, and URL **Point & Restore**.
+- **First-Run Quick Sync**: Shows a compact **`Sync`** button next to Temporary Chat after first login on a new install for 1-click setup recovery, then permanently hides itself after syncing or dismissing with a reminder to use **Settings → Data Syncing**.
+- **Per-Bubble Rollback**: Adds a native borderless **`Sync`** action beside Copy & Edit on every backup bubble in `[BARDA-SYNC-VAULT]`, letting you preview and roll back to any previous theme or folder snapshot in one click.
+- **Visual CSS Sync Preview & Confirm**: Before applying any restore (Chat Sync, Bubble Sync, Point & Restore, or JSON Import), Barda renders a miniature CSS mockup of the backup's theme colors, glass blur, font, chat width, folders, prompts, and active modes.
+- Fixed an HUD bridge teardown bug that could produce empty preference snapshots during sync when Anti-Peeking was disabled.
+
+### Folders, Startup & System Tray
+- **Hide Foldered Chats**: Added a **`Hide foldered chats from "All"`** toggle right inside **Manage Folders (`Ctrl + Shift + F`)** and fixed initial sidebar hydration so **Folders** mounts cleanly below `All` with no jump from the footer.
+- **Minimize to System Tray *(opt-in)***: Added a **Minimize to System Tray** toggle in **Theme → Performance** with native tray menu (**Open Barda** / **Quit Barda**) and single-instance launcher wake (`tauri-plugin-single-instance`).
+- **Faster Cold Startup**: Direct `/app` launch URL, persistent WebKitGTK disk cache (`CacheModel::WebBrowser`), native initial window background matched to your active theme, `<link rel="preconnect">` hints, lazy IPC loading, and deferred sidebar hydration.
+
+### Branding & Documentation
+- Refreshed app icons across Linux, Windows, and macOS, redesigned README showcase mockups, and added live repository badges.
+
 ## [0.4.1] - 2026-12-13
 
 ### Rebranded to Barda

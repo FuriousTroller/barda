@@ -7,6 +7,8 @@ fn main() {
         "save_ui_prefs",
         "get_linux_dmabuf_disabled",
         "set_linux_dmabuf_disabled",
+        "get_fast_startup",
+        "set_fast_startup",
         "reveal_last_download",
         "copy_png_to_clipboard",
         "trim_webview_memory",

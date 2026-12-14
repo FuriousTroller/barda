@@ -17,6 +17,8 @@
     "allow-save-ui-prefs",
     "allow-get-linux-dmabuf-disabled",
     "allow-set-linux-dmabuf-disabled",
+    "allow-get-fast-startup",
+    "allow-set-fast-startup",
     "allow-reveal-last-download",
     "allow-copy-png-to-clipboard",
     "allow-trim-webview-memory",

@@ -411,10 +411,31 @@
     getStats: getStats,
   };
 
+  // Warm DNS/TLS connections for Gemini static assets as early as possible on cold start
+  function injectPreconnectHints() {
+    const head = document.head || document.documentElement;
+    if (!head) return;
+    [
+      "https://gemini.gstatic.com",
+      "https://www.gstatic.com",
+      "https://fonts.gstatic.com",
+    ].forEach(function (origin) {
+      if (head.querySelector('link[rel="preconnect"][href="' + origin + '"]')) return;
+      const link = document.createElement("link");
+      link.rel = "preconnect";
+      link.href = origin;
+      link.crossOrigin = "anonymous";
+      head.appendChild(link);
+    });
+  }
+
+  injectPreconnectHints();
+
   if (document.readyState === "loading") {
     document.addEventListener(
       "DOMContentLoaded",
       function () {
+        injectPreconnectHints();
         applyDebloatStyles();
         trimUnusedIframes();
       },

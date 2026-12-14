@@ -6,16 +6,21 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Mutex;
+use tauri::menu::{Menu, MenuItem};
+use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
 use tauri::webview::{DownloadEvent, NewWindowResponse};
+use tauri::window::Color;
 use tauri::{
     AppHandle, LogicalPosition, LogicalSize, Manager, Rect, Webview, WebviewBuilder, WebviewUrl,
     Window, WindowBuilder, WindowEvent,
 };
 use tauri_plugin_opener::OpenerExt;
 
-const GEMINI_URL: &str = "https://gemini.google.com";
+// Load `/app` directly to avoid an initial 302 redirect round-trip on cold startup.
+const GEMINI_URL: &str = "https://gemini.google.com/app";
 const MAIN_WEBVIEW_LABEL: &str = "main";
 const SPLIT_WEBVIEW_LABEL: &str = "split";
+const TRAY_ID: &str = "barda-tray";
 
 const DEBLOAT_TELEMETRY_SCRIPT: &str = include_str!("../inject/debloat_telemetry.js");
 const WATERMARK_REMOVER_SCRIPT: &str = include_str!("../inject/watermark_remover.js");
@@ -38,6 +43,7 @@ pub struct AppState {
     pub pending_downloads: Mutex<HashMap<String, PathBuf>>,
     pub split_toggle_busy: AtomicBool,
     pub split_ratio: Mutex<f64>,
+    pub quitting: AtomicBool,
 }
 
 impl AppState {
@@ -226,6 +232,126 @@ fn set_linux_dmabuf_disabled(
     {
         let _ = (disabled, state);
         Ok(())
+    }
+}
+
+#[tauri::command]
+fn get_fast_startup(state: tauri::State<'_, AppState>) -> Result<bool, String> {
+    let cfg = state
+        .config
+        .lock()
+        .map_err(|_| "failed to lock app config".to_string())?;
+    Ok(cfg.fast_startup)
+}
+
+#[tauri::command]
+fn set_fast_startup(
+    app: AppHandle,
+    enabled: bool,
+    state: tauri::State<'_, AppState>,
+) -> Result<(), String> {
+    {
+        let mut cfg = state
+            .config
+            .lock()
+            .map_err(|_| "failed to lock app config".to_string())?;
+        cfg.fast_startup = enabled;
+        cfg.save(&state.config_path)
+            .map_err(|err| format!("failed to save config.json: {err}"))?;
+    }
+    sync_tray_icon(&app, enabled);
+    Ok(())
+}
+
+fn wake_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_window(MAIN_WEBVIEW_LABEL) {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+fn persist_window_state(window: &Window, state: &AppState) {
+    let is_max = window.is_maximized().unwrap_or(false);
+    let scale = window.scale_factor().unwrap_or(1.0);
+    if let Ok(mut cfg) = state.config.lock() {
+        cfg.window.maximized = is_max;
+        if !is_max {
+            if let Ok(physical_size) = window.inner_size() {
+                if physical_size.width > 0 && physical_size.height > 0 {
+                    let logical = physical_size.to_logical::<f64>(scale);
+                    cfg.window.width = logical.width;
+                    cfg.window.height = logical.height;
+                }
+            }
+        }
+        cfg.sanitize();
+        if let Err(err) = cfg.save(&state.config_path) {
+            eprintln!(
+                "[barda] Failed to persist window state to {}: {err}",
+                state.config_path.display()
+            );
+        }
+    }
+}
+
+fn sync_tray_icon(app: &AppHandle, enabled: bool) {
+    if !enabled {
+        let _ = app.remove_tray_by_id(TRAY_ID);
+        return;
+    }
+    if app.tray_by_id(TRAY_ID).is_some() {
+        return;
+    }
+
+    let Ok(open_item) = MenuItem::with_id(app, "tray-open", "Open Barda", true, None::<&str>) else {
+        return;
+    };
+    let Ok(quit_item) = MenuItem::with_id(app, "tray-quit", "Quit Barda", true, None::<&str>) else {
+        return;
+    };
+    let Ok(menu) = Menu::with_items(app, &[&open_item, &quit_item]) else {
+        return;
+    };
+
+    let mut tray_builder = TrayIconBuilder::with_id(TRAY_ID)
+        .tooltip("Barda")
+        .menu(&menu)
+        .show_menu_on_left_click(false)
+        .on_menu_event(|app, event| match event.id().as_ref() {
+            "tray-open" => wake_main_window(app),
+            "tray-quit" => {
+                let state = app.state::<AppState>();
+                state.quitting.store(true, Ordering::SeqCst);
+                if let Some(window) = app.get_window(MAIN_WEBVIEW_LABEL) {
+                    persist_window_state(&window, &state);
+                }
+                app.exit(0);
+            }
+            _ => {}
+        })
+        .on_tray_icon_event(|tray, event| {
+            if let TrayIconEvent::Click {
+                button: MouseButton::Left,
+                button_state: MouseButtonState::Up,
+                ..
+            } = event
+            {
+                wake_main_window(tray.app_handle());
+            }
+        });
+
+    if let Some(icon) = app.default_window_icon().cloned() {
+        tray_builder = tray_builder.icon(icon);
+    }
+    if let Err(err) = tray_builder.build(app) {
+        eprintln!("[barda] System tray unavailable (single-instance launcher wake still active): {err}");
+    }
+}
+
+fn trim_window_webviews(window: &Window) {
+    for wv in window.webviews() {
+        let _ = trim_webview_memory(wv);
     }
 }
 
@@ -499,6 +625,7 @@ fn build_gemini_webview(
     label: &str,
     data_dir: PathBuf,
     user_agent: &str,
+    bg_color: Color,
     is_split_pane: bool,
 ) -> WebviewBuilder<tauri::Wry> {
     let nav_handle = app.clone();
@@ -509,6 +636,7 @@ fn build_gemini_webview(
 
     let mut builder = WebviewBuilder::new(label, WebviewUrl::External(gemini_url))
         .auto_resize()
+        .background_color(bg_color)
         .data_directory(data_dir)
         .user_agent(user_agent);
 
@@ -621,7 +749,10 @@ fn configure_linux_webview(webview: &Webview) {
         let _ = webview.with_webview(|wv| {
             let wk = wv.inner();
             if let Some(ctx) = wk.context() {
-                ctx.set_cache_model(CacheModel::DocumentBrowser);
+                // Enable full persistent HTTP + JS bytecode disk cache so repeat cold starts skip
+                // re-downloading & re-parsing Gemini's Angular bundles, while keeping back-forward
+                // page cache off and flushing volatile MEMORY_CACHE on chat switch / hide.
+                ctx.set_cache_model(CacheModel::WebBrowser);
             }
             if let Some(settings) = wk.settings() {
                 settings.set_enable_page_cache(false);
@@ -806,11 +937,17 @@ async fn toggle_split_view(
         });
     }
 
+    let bg_rgba = state
+        .config
+        .lock()
+        .map(|c| c.initial_bg_rgba())
+        .unwrap_or((19, 19, 20, 255));
     let split_builder = build_gemini_webview(
         &app,
         SPLIT_WEBVIEW_LABEL,
         state.webview_data_dir.clone(),
         &state.user_agent,
+        Color(bg_rgba.0, bg_rgba.1, bg_rgba.2, bg_rgba.3),
         true,
     );
     let split = window
@@ -865,7 +1002,7 @@ fn hot_reload_dev_scripts(webview: Webview) -> Result<(), String> {
       window.__GEMINI_DESKTOP_HUD_INSTALLED__ = false;
       window.__GEMINI_DESKTOP_WORKSPACE_INSTALLED__ = false;
       window.__GEMINI_DESKTOP_DEV_DEBUG_HOOK__ = false;
-      ['gd-anti-lag-style','gd-theme-layout-style','gd-custom-user-css','gd-custom-bg-layer','gd-hud-host','gd-workspace-host','gd-workspace-page-style','gd-sidebar-folders-section','gd-focus-window-bar'].forEach(function(id){
+      ['gd-anti-lag-style','gd-theme-layout-style','gd-custom-user-css','gd-custom-bg-layer','gd-hud-host','gd-workspace-host','gd-workspace-page-style','gd-sidebar-folders-section','gd-barda-sync-panel','gd-import-memory-subhead','gd-first-run-sync-btn','gd-focus-window-bar'].forEach(function(id){
         var el = document.getElementById(id);
         if (el && el.parentNode) el.parentNode.removeChild(el);
       });
@@ -900,6 +1037,11 @@ fn hot_reload_dev_scripts(webview: Webview) -> Result<(), String> {
 pub fn run() {
     let builder = tauri::Builder::default().plugin(tauri_plugin_opener::init());
 
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    let builder = builder.plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+        wake_main_window(app);
+    }));
+
     #[cfg(debug_assertions)]
     let builder = builder.invoke_handler(tauri::generate_handler![
         toggle_devtools,
@@ -907,6 +1049,8 @@ pub fn run() {
         save_ui_prefs,
         get_linux_dmabuf_disabled,
         set_linux_dmabuf_disabled,
+        get_fast_startup,
+        set_fast_startup,
         reveal_last_download,
         copy_png_to_clipboard,
         trim_webview_memory,
@@ -928,6 +1072,8 @@ pub fn run() {
         save_ui_prefs,
         get_linux_dmabuf_disabled,
         set_linux_dmabuf_disabled,
+        get_fast_startup,
+        set_fast_startup,
         reveal_last_download,
         copy_png_to_clipboard,
         trim_webview_memory,
@@ -940,7 +1086,7 @@ pub fn run() {
         clear_custom_bg
     ]);
 
-    builder
+    let app = builder
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
             let data_dir = app.path().app_data_dir()?;
@@ -968,6 +1114,9 @@ pub fn run() {
             let initial_width = app_config.window.width;
             let initial_height = app_config.window.height;
             let initial_maximized = app_config.window.maximized;
+            let initial_fast_startup = app_config.fast_startup;
+            let bg_rgba = app_config.initial_bg_rgba();
+            let bg_color = Color(bg_rgba.0, bg_rgba.1, bg_rgba.2, bg_rgba.3);
             let user_agent = app_config.user_agent.clone();
 
             app.manage(AppState {
@@ -979,10 +1128,12 @@ pub fn run() {
                 pending_downloads: Mutex::new(HashMap::new()),
                 split_toggle_busy: AtomicBool::new(false),
                 split_ratio: Mutex::new(0.5),
+                quitting: AtomicBool::new(false),
             });
 
             let window = WindowBuilder::new(app, MAIN_WEBVIEW_LABEL)
                 .title("Barda")
+                .background_color(bg_color)
                 .inner_size(initial_width, initial_height)
                 .min_inner_size(480.0, 360.0)
                 .maximized(initial_maximized)
@@ -994,6 +1145,7 @@ pub fn run() {
                 MAIN_WEBVIEW_LABEL,
                 webview_data_dir,
                 &user_agent,
+                bg_color,
                 false,
             );
             let main_webview = window.add_child(
@@ -1002,6 +1154,10 @@ pub fn run() {
                 LogicalSize::new(start_w, start_h),
             )?;
             configure_linux_webview(&main_webview);
+
+            if initial_fast_startup {
+                sync_tray_icon(app.handle(), true);
+            }
 
             let tracked_window = window.clone();
             let event_app_handle = app.handle().clone();
@@ -1022,38 +1178,45 @@ pub fn run() {
                         }
                     };
                 }
-                WindowEvent::CloseRequested { .. } => {
-                    let is_max = tracked_window.is_maximized().unwrap_or(false);
-                    let scale = tracked_window.scale_factor().unwrap_or(1.0);
+                WindowEvent::CloseRequested { api, .. } => {
                     let state = event_app_handle.state::<AppState>();
+                    persist_window_state(&tracked_window, &state);
 
-                    if let Ok(mut cfg) = state.config.lock() {
-                        cfg.window.maximized = is_max;
-                        if !is_max {
-                            if let Ok(physical_size) = tracked_window.inner_size() {
-                                if physical_size.width > 0 && physical_size.height > 0 {
-                                    let logical = physical_size.to_logical::<f64>(scale);
-                                    cfg.window.width = logical.width;
-                                    cfg.window.height = logical.height;
-                                }
-                            }
-                        }
-                        cfg.sanitize();
-                        if let Err(err) = cfg.save(&state.config_path) {
-                            eprintln!(
-                                "[barda] Failed to persist window state to {}: {err}",
-                                state.config_path.display()
-                            );
-                        }
-                    };
+                    let keep_in_tray = !state.quitting.load(Ordering::SeqCst)
+                        && state
+                            .config
+                            .lock()
+                            .map(|cfg| cfg.fast_startup)
+                            .unwrap_or(false);
+                    if keep_in_tray {
+                        api.prevent_close();
+                        sync_tray_icon(&event_app_handle, true);
+                        let _ = tracked_window.hide();
+                        trim_window_webviews(&tracked_window);
+                    }
                 }
                 _ => {}
             });
 
             Ok(())
         })
-        .run(tauri::generate_context!())
-        .expect("error while running Barda");
+        .build(tauri::generate_context!())
+        .expect("error while building Barda");
+
+    app.run(|app_handle, event| {
+        #[cfg(target_os = "macos")]
+        if let tauri::RunEvent::Reopen {
+            has_visible_windows,
+            ..
+        } = event
+        {
+            if !has_visible_windows {
+                wake_main_window(app_handle);
+            }
+        }
+        #[cfg(not(target_os = "macos"))]
+        let _ = (app_handle, event);
+    });
 }
 
 #[cfg(test)]

@@ -1,7 +1,7 @@
 [package]
 name = "barda"
-version = "0.4.1"
-description = "Barda — Lightweight, debloated cross-platform desktop client for Google Gemini"
+version = "1.0.1"
+description = "Barda — Debloated, privacy-first cross-platform desktop client for Google Gemini"
 authors = ["Ludere"]
 license = "MIT"
 edition = "2021"
@@ -19,12 +19,15 @@ path = "src/main.rs"
 tauri-build = { version = "2", features = [] }
 
 [dependencies]
-tauri = { version = "2", features = ["devtools", "unstable"] }
+tauri = { version = "2", features = ["devtools", "unstable", "tray-icon", "image-png"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 url = "2"
 base64 = "0.23"
+
+[target.'cfg(not(any(target_os = "android", target_os = "ios")))'.dependencies]
+tauri-plugin-single-instance = "2"
 
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"

@@ -13,6 +13,8 @@ const MAX_DIMENSION: f64 = 16384.0;
 pub struct AppConfig {
     pub user_agent: String,
     pub devtools: bool,
+    /// When true, closing the window hides Barda to the System Tray and flushes volatile cache for instant reopen.
+    pub fast_startup: bool,
     pub window: WindowState,
     #[cfg(target_os = "linux")]
     pub linux: LinuxConfig,
@@ -56,6 +58,7 @@ impl Default for AppConfig {
         Self {
             user_agent: default_user_agent().to_string(),
             devtools: false,
+            fast_startup: false,
             window: WindowState::default(),
             #[cfg(target_os = "linux")]
             linux: LinuxConfig::default(),
@@ -148,6 +151,55 @@ impl AppConfig {
         }
         Ok(())
     }
+
+    /// Resolve an immediate native window background color matching the user's saved theme
+    /// so cold launch never flashes a blank white frame before Gemini paints.
+    pub fn initial_bg_rgba(&self) -> (u8, u8, u8, u8) {
+        let Some(prefs) = self.ui_prefs.as_ref().and_then(|v| v.as_object()) else {
+            return (19, 19, 20, 255); // Gemini dark default (#131314)
+        };
+        if let Some(hex) = prefs.get("customBg").and_then(|v| v.as_str()) {
+            if let Some(rgb) = parse_hex_rgb(hex) {
+                return (rgb.0, rgb.1, rgb.2, 255);
+            }
+        }
+        let theme = prefs.get("theme").and_then(|v| v.as_str()).unwrap_or("dark");
+        let hex = match theme {
+            "light" => "#ffffff",
+            "oled" => "#000000",
+            "catppuccin" => "#1e1e2e",
+            "nord" => "#2e3440",
+            "tokyo" => "#1a1b26",
+            "glass" => "#0b0f19",
+            "stained_green" => "#050a07",
+            "velvet_red" => "#0b0507",
+            "sunset_amber" => "#0d0805",
+            "aurora_violet" => "#080612",
+            "abyssal_ocean" => "#040a10",
+            "sakura_dusk" => "#0f080d",
+            "cyber_teal" => "#050c0d",
+            "rose_pine" => "#191724",
+            "gruvbox" => "#1d2021",
+            "dracula" => "#282a36",
+            "kanagawa" => "#1f1f28",
+            "everforest" => "#272e33",
+            "catppuccin_latte" => "#eff1f5",
+            _ => "#131314",
+        };
+        let (r, g, b) = parse_hex_rgb(hex).unwrap_or((19, 19, 20));
+        (r, g, b, 255)
+    }
+}
+
+fn parse_hex_rgb(hex: &str) -> Option<(u8, u8, u8)> {
+    let s = hex.trim().strip_prefix('#')?;
+    if s.len() != 6 || !s.is_ascii() {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some((r, g, b))
 }
 
 /// Apply Linux/WebKitGTK memory & rendering environment defaults and user overrides
@@ -244,6 +296,21 @@ mod tests {
         assert_eq!(recovered.user_agent, default_user_agent());
 
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn initial_bg_resolves_custom_hex_and_presets() {
+        let mut cfg = AppConfig::default();
+        assert_eq!(cfg.initial_bg_rgba(), (19, 19, 20, 255));
+
+        cfg.ui_prefs = Some(serde_json::json!({ "theme": "stained_green" }));
+        assert_eq!(cfg.initial_bg_rgba(), (5, 10, 7, 255));
+
+        cfg.ui_prefs = Some(serde_json::json!({ "theme": "oled", "customBg": "#1a2b3c" }));
+        assert_eq!(cfg.initial_bg_rgba(), (0x1a, 0x2b, 0x3c, 255));
+
+        cfg.ui_prefs = Some(serde_json::json!({ "theme": "light", "customBg": "invalid" }));
+        assert_eq!(cfg.initial_bg_rgba(), (255, 255, 255, 255));
     }
 
     #[cfg(target_os = "linux")]

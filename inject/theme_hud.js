@@ -533,6 +533,9 @@
   let refs = {};
   let saveIpcTimer = null;
   let linuxDmabufDisabled = null; // null on non-Linux, boolean on Linux
+  let linuxDmabufLoaded = false;
+  let fastStartupEnabled = false;
+  let fastStartupLoaded = false;
   let themeCarouselPage = 0;
   let customBgBlobUrl = "";
   let customBgLoaded = false;
@@ -677,66 +680,92 @@
     }
   }
 
-  function resolveActivePalette() {
+  function resolvePaletteForPrefs(targetRaw, hasWallpaperFlag) {
+    const p = targetRaw && typeof targetRaw === "object" ? sanitizePrefs(targetRaw) : prefs;
     let base = null;
     let glassKind = "";
     let meshCss = "";
     let isSavedCustom = false;
+    let themeName = "System";
 
-    if (prefs.theme === "light") {
+    if (p.theme === "light") {
       base = GEMINI_LIGHT;
-    } else if (prefs.theme === "dark") {
+      themeName = "Light";
+    } else if (p.theme === "dark") {
       base = GEMINI_DARK;
-    } else if (prefs.theme === "system") {
+      themeName = "Dark";
+    } else if (p.theme === "system") {
       base = systemPrefersDark() ? GEMINI_DARK : GEMINI_LIGHT;
-    } else if (COLOR_PRESETS[prefs.theme]) {
-      base = COLOR_PRESETS[prefs.theme].colors;
-      glassKind = COLOR_PRESETS[prefs.theme].glass || "";
-      meshCss = COLOR_PRESETS[prefs.theme].meshCss || "";
+      themeName = "System (" + (base.isLight ? "Light" : "Dark") + ")";
+    } else if (COLOR_PRESETS[p.theme]) {
+      base = COLOR_PRESETS[p.theme].colors;
+      glassKind = COLOR_PRESETS[p.theme].glass || "";
+      meshCss = COLOR_PRESETS[p.theme].meshCss || "";
+      themeName = COLOR_PRESETS[p.theme].name || p.theme;
     } else {
-      const saved = findSavedThemeById(prefs.theme);
+      const saved = findSavedThemeById(p.theme, p.savedThemes);
       if (saved) {
         base = derivePaletteFromColors(saved.bg, saved.surface, saved.accent, GEMINI_DARK);
         isSavedCustom = true;
+        themeName = saved.name || "Custom Theme";
       } else {
         base = GEMINI_DARK;
+        themeName = "Dark";
       }
     }
 
-    const hasBgOverride = isHexColor(prefs.customBg);
-    const hasSurfaceOverride = isHexColor(prefs.customSurface);
-    const hasAccentOverride = isHexColor(prefs.customAccent);
-    const hasWallpaper = !!customBgBlobUrl;
+    const hasBgOverride = isHexColor(p.customBg);
+    const hasSurfaceOverride = isHexColor(p.customSurface);
+    const hasAccentOverride = isHexColor(p.customAccent);
+    const hasWallpaper = !!hasWallpaperFlag;
+    const defaultMesh =
+      "radial-gradient(60% 52% at 15% 12%, rgba(99, 102, 241, 0.23), transparent 70%)," +
+      "radial-gradient(50% 45% at 86% 18%, rgba(56, 189, 248, 0.23), transparent 68%)," +
+      "radial-gradient(55% 50% at 52% 92%, rgba(168, 85, 247, 0.23), transparent 72%)";
 
     if (hasBgOverride || hasSurfaceOverride || hasAccentOverride) {
       const derived = derivePaletteFromColors(
-        hasBgOverride ? prefs.customBg.trim() : "",
-        hasSurfaceOverride ? prefs.customSurface.trim() : "",
-        hasAccentOverride ? prefs.customAccent.trim() : "",
+        hasBgOverride ? p.customBg.trim() : "",
+        hasSurfaceOverride ? p.customSurface.trim() : "",
+        hasAccentOverride ? p.customAccent.trim() : "",
         base
       );
       const keepMesh = !hasBgOverride && !hasWallpaper && !!glassKind;
       return {
         palette: derived,
+        themeName: isSavedCustom ? themeName : themeName + " (Custom)",
         isGlass: keepMesh || hasWallpaper,
         glassKind: keepMesh ? glassKind : "",
         meshCss: keepMesh ? meshCss : "",
+        meshBg: keepMesh && glassKind === "mesh" ? (meshCss || defaultMesh) : "",
         hasWallpaper: hasWallpaper,
         isOverride: true,
+        glassOn: !!p.glassyEffect,
+        blurPx: p.glassBlur,
       };
     }
 
     // For "system", only override colors if user picked a custom color or wallpaper;
     // for "light", "dark", built-in or saved presets, explicitly enforce tokens & body classes.
-    const isOverride = prefs.theme !== "system" || isSavedCustom || hasWallpaper;
+    const isOverride = p.theme !== "system" || isSavedCustom || hasWallpaper;
+    const effGlassKind = hasWallpaper ? "" : glassKind;
+    const effMeshCss = hasWallpaper ? "" : meshCss;
     return {
       palette: base,
+      themeName: themeName,
       isGlass: !!glassKind || hasWallpaper,
-      glassKind: hasWallpaper ? "" : glassKind,
-      meshCss: hasWallpaper ? "" : meshCss,
+      glassKind: effGlassKind,
+      meshCss: effMeshCss,
+      meshBg: effGlassKind === "mesh" ? (effMeshCss || defaultMesh) : "",
       hasWallpaper: hasWallpaper,
       isOverride: isOverride,
+      glassOn: !!p.glassyEffect,
+      blurPx: p.glassBlur,
     };
+  }
+
+  function resolveActivePalette() {
+    return resolvePaletteForPrefs(prefs, !!customBgBlobUrl);
   }
 
   function sanitizeSavedThemes(rawList) {
@@ -960,15 +989,39 @@
     const opacityAlpha = 0.82;
     const blurPx = prefs.glassBlur;
 
+    const rootGlassOn = !!prefs.glassyEffect;
+    const rootSurfaceLow = rootGlassOn
+      ? hexToRgba(c.surfaceLow, c.isLight ? 0.72 : 0.62)
+      : c.surfaceLow;
+    const rootSurfaceMid = rootGlassOn
+      ? hexToRgba(c.surfaceMid, c.isLight ? 0.78 : 0.68)
+      : c.surfaceMid;
+    const rootAccentBg = hexToRgba(
+      isHexColor(c.accent) ? c.accent : "#a8c7fa",
+      c.isLight ? 0.16 : 0.2
+    );
+    const rootGlassShadow = rootGlassOn
+      ? c.isLight
+        ? "inset 0 1px 0 rgba(255, 255, 255, 0.7), 0 10px 30px rgba(0, 0, 0, 0.12)"
+        : "inset 0 1px 0 rgba(255, 255, 255, 0.09), 0 12px 34px rgba(0, 0, 0, 0.42)"
+      : "0 4px 16px rgba(0, 0, 0, 0.22)";
+
     let css =
       ":root {\n" +
       "  --gd-chat-width: " + widthCss + ";\n" +
       "  --gd-font-size: " + prefs.fontSize + "px;\n" +
+      "  --gd-bg: " + c.bg + ";\n" +
+      "  --gd-surface-low: " + rootSurfaceLow + ";\n" +
+      "  --gd-surface-mid: " + rootSurfaceMid + ";\n" +
       "  --gd-surface-high: " + c.surfaceHigh + ";\n" +
       "  --gd-on-surface: " + c.text + ";\n" +
       "  --gd-on-surface-muted: " + c.muted + ";\n" +
       "  --gd-accent: " + c.accent + ";\n" +
+      "  --gd-on-accent: " + (c.accentText || "#041e49") + ";\n" +
+      "  --gd-accent-bg: " + rootAccentBg + ";\n" +
       "  --gd-outline: " + c.border + ";\n" +
+      "  --gd-glass-blur: " + (rootGlassOn ? "blur(" + Math.min(blurPx, 18) + "px) saturate(140%)" : "none") + ";\n" +
+      "  --gd-glass-shadow: " + rootGlassShadow + ";\n" +
       "}\n";
 
     // --- 1. Conversation Width / Side Padding (100% Pure CSS — 0ms instant, matched to Gemini LR26 DOM) ---
@@ -2314,6 +2367,9 @@
       }
     }
     customBgLoaded = true;
+    try {
+      localStorage.setItem("barda_has_custom_bg", customBgBlobUrl ? "1" : "0");
+    } catch (_) {}
     applyThemeAndLayout();
     if (shadowRoot) syncControlsToUI();
   }
@@ -2409,11 +2465,6 @@
   function syncAntiPeekingMarks() {
     if (!prefs.antiPeeking) {
       clearAntiPeekingMarks();
-    try {
-      delete window.__GEMINI_DESKTOP_HUD_BRIDGE__;
-    } catch (_) {
-      window.__GEMINI_DESKTOP_HUD_BRIDGE__ = undefined;
-    }
       return;
     }
     if (document.documentElement) {
@@ -3072,6 +3123,23 @@
     return false;
   }
 
+  function renameImportMenuToDataSyncing(btn) {
+    if (!btn) return;
+    btn.setAttribute("data-gd-data-sync-item", "1");
+    const walker = document.createTreeWalker(btn, NodeFilter.SHOW_TEXT, null);
+    let node;
+    while ((node = walker.nextNode())) {
+      if (node.parentElement && node.parentElement.closest("mat-icon, .mat-icon, .google-symbols, .material-symbols-outlined, svg")) {
+        continue;
+      }
+      const raw = (node.nodeValue || "").trim().toLowerCase();
+      if (raw.startsWith("import memory") || raw.startsWith("nhập bộ nhớ")) {
+        node.nodeValue = "Data Syncing";
+        break;
+      }
+    }
+  }
+
   function enhanceSettingsMenu() {
     const panels = document.querySelectorAll(
       '.cdk-overlay-container .mat-mdc-menu-panel, .cdk-overlay-container [role="menu"]'
@@ -3105,9 +3173,14 @@
         }
 
         if (
+          btn.getAttribute("data-gd-data-sync-item") === "1" ||
           lbl.startsWith("import memory") ||
+          lbl.startsWith("nhập bộ nhớ")
+        ) {
+          renameImportMenuToDataSyncing(btn);
+          if (!dataPrivacyAnchor) dataPrivacyAnchor = btn;
+        } else if (
           lbl.startsWith("your public links") ||
-          lbl.startsWith("nhập bộ nhớ") ||
           lbl.startsWith("liên kết công khai")
         ) {
           if (!dataPrivacyAnchor) dataPrivacyAnchor = btn;
@@ -5344,6 +5417,19 @@
     });
     refs.reduceMotion = motionSw.input;
 
+    const fastStartupSw = makeSwitch(function (checked) {
+      fastStartupEnabled = checked;
+      const invoke = getTauriInvoke();
+      if (typeof invoke === "function") {
+        invoke("set_fast_startup", { enabled: checked }).catch(function () {});
+      }
+    });
+    refs.fastStartupInput = fastStartupSw.input;
+    refs.fastStartupNote = h("span", {
+      className: "gd-row-sub",
+      text: "Hide Barda to the system tray when closing the window (Tray → Quit to exit)",
+    });
+
     const dmabufSw = makeSwitch(function (checked) {
       linuxDmabufDisabled = checked;
       const invoke = getTauriInvoke();
@@ -5401,6 +5487,14 @@
             }),
           ]),
           motionSw.wrap,
+        ]),
+        h("div", { className: "gd-divider" }),
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Minimize to System Tray" }),
+            refs.fastStartupNote,
+          ]),
+          fastStartupSw.wrap,
         ]),
         refs.dmabufSection,
         refs.statsLine,
@@ -6357,32 +6451,6 @@
     });
     refs.extPromptLibrary = extPromptLibSw.input;
 
-    refs.extSyncStatus = h("span", {
-      className: "gd-row-sub",
-      style: { display: "block", marginTop: "8px" },
-      text: "Sync themes, folders & prompts across devices via any pinned Gemini chat (or local JSON file).",
-    });
-
-    const syncJsonImportInput = h("input", {
-      type: "file",
-      accept: "application/json,.json",
-      style: { display: "none" },
-      onChange: function () {
-        const f = syncJsonImportInput.files && syncJsonImportInput.files[0];
-        syncJsonImportInput.value = "";
-        if (!f) return;
-        const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
-        if (!ws || typeof ws.importBackupFile !== "function") {
-          refs.extSyncStatus.textContent = "Workspace sync engine unavailable.";
-          return;
-        }
-        ws.importBackupFile(f, function (msg) {
-          refs.extSyncStatus.textContent = msg;
-          syncControlsToUI();
-        });
-      },
-    });
-
     const secWorkspaceExt = h("div", { className: "gd-section" }, [
       h("div", { className: "gd-section-label", text: "Workspace & Productivity" }),
       h("div", { className: "gd-card" }, [
@@ -6452,63 +6520,30 @@
     ]);
 
     const secCloudSync = h("div", { className: "gd-section" }, [
-      h("div", { className: "gd-section-label", text: "Zero-Server Sync (via Gemini Chat or JSON)" }),
+      h("div", { className: "gd-section-label", text: "Data Syncing" }),
       h("div", { className: "gd-card" }, [
-        h("div", { className: "gd-btn-row", style: { marginTop: "0" } }, [
+        h("div", { className: "gd-row" }, [
+          h("div", { className: "gd-row-text" }, [
+            h("span", { className: "gd-row-title", text: "Barda Syncing" }),
+            h("span", {
+              className: "gd-row-sub",
+              text: "Sync themes, folders & prompts under Settings → Data Syncing",
+            }),
+          ]),
           h("button", {
             type: "button",
             className: "gd-chip active",
-            text: "Push Sync to Chat",
+            text: "Open Data Syncing",
+            style: { flexShrink: "0" },
             onClick: function () {
+              closeModal();
               const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
-              if (!ws || typeof ws.pushSyncToChat !== "function") {
-                refs.extSyncStatus.textContent = "Workspace sync engine unavailable.";
-                return;
+              if (ws && typeof ws.openDataSyncingPage === "function") {
+                ws.openDataSyncingPage();
               }
-              ws.pushSyncToChat(function (msg, shouldClose) {
-                refs.extSyncStatus.textContent = msg;
-                if (shouldClose) closeModal();
-              });
-            },
-          }),
-          h("button", {
-            type: "button",
-            className: "gd-chip",
-            text: "Restore from This Chat",
-            onClick: function () {
-              const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
-              if (!ws || typeof ws.restoreSyncFromChat !== "function") {
-                refs.extSyncStatus.textContent = "Workspace sync engine unavailable.";
-                return;
-              }
-              ws.restoreSyncFromChat(function (msg) {
-                refs.extSyncStatus.textContent = msg;
-                syncControlsToUI();
-              });
-            },
-          }),
-          h("button", {
-            type: "button",
-            className: "gd-chip",
-            text: "Export JSON",
-            onClick: function () {
-              const ws = window.__GEMINI_DESKTOP_WORKSPACE__;
-              if (ws && typeof ws.exportBackupFile === "function") {
-                refs.extSyncStatus.textContent = ws.exportBackupFile();
-              }
-            },
-          }),
-          h("button", {
-            type: "button",
-            className: "gd-chip",
-            text: "Import JSON",
-            onClick: function () {
-              syncJsonImportInput.click();
             },
           }),
         ]),
-        syncJsonImportInput,
-        refs.extSyncStatus,
       ]),
     ]);
 
@@ -6782,6 +6817,10 @@
       refs.extWatermarkSubGroup.style.pointerEvents = prefs.extWatermarkRemover ? "auto" : "none";
     }
 
+    if (refs.fastStartupInput) {
+      refs.fastStartupInput.checked = !!fastStartupEnabled;
+    }
+
     if (refs.dmabufSection && refs.dmabufInput) {
       if (typeof linuxDmabufDisabled === "boolean") {
         refs.dmabufSection.style.display = "block";
@@ -6825,8 +6864,13 @@
   function openModal(kind) {
     ensureHudMounted();
     activeModal = normalizeModalKind(kind);
-    if (activeModal === "theme" && typeof refs.getCarouselPageForTheme === "function") {
-      themeCarouselPage = refs.getCarouselPageForTheme(prefs.theme);
+    if (activeModal === "theme") {
+      if (typeof refs.getCarouselPageForTheme === "function") {
+        themeCarouselPage = refs.getCarouselPageForTheme(prefs.theme);
+      }
+      if (!fastStartupLoaded) loadFastStartupState();
+      if (!linuxDmabufLoaded) loadLinuxDmabufState();
+      if (!customBgLoaded) loadCustomWallpaperFromBackend();
     }
     syncControlsToUI();
     if (refs.themeDialog) {
@@ -7043,16 +7087,36 @@
     if (oldExtMenu && oldExtMenu.parentNode) {
       oldExtMenu.parentNode.removeChild(oldExtMenu);
     }
+    try {
+      delete window.__GEMINI_DESKTOP_HUD_BRIDGE__;
+    } catch (_) {
+      window.__GEMINI_DESKTOP_HUD_BRIDGE__ = undefined;
+    }
     window.__GEMINI_DESKTOP_HUD_INSTALLED__ = false;
   };
 
   function loadLinuxDmabufState() {
+    linuxDmabufLoaded = true;
     const invoke = getTauriInvoke();
     if (typeof invoke !== "function") return;
     invoke("get_linux_dmabuf_disabled")
       .then(function (val) {
         if (typeof val === "boolean") {
           linuxDmabufDisabled = val;
+          if (shadowRoot) syncControlsToUI();
+        }
+      })
+      .catch(function () {});
+  }
+
+  function loadFastStartupState() {
+    fastStartupLoaded = true;
+    const invoke = getTauriInvoke();
+    if (typeof invoke !== "function") return;
+    invoke("get_fast_startup")
+      .then(function (val) {
+        if (typeof val === "boolean") {
+          fastStartupEnabled = val;
           if (shadowRoot) syncControlsToUI();
         }
       })
@@ -7085,15 +7149,25 @@
       const resolved = resolveActivePalette();
       return {
         palette: resolved.palette,
+        themeName: resolved.themeName,
+        meshBg: resolved.meshBg,
         glassOn: !!prefs.glassyEffect,
         blurPx: prefs.glassBlur,
       };
+    },
+    resolvePaletteForPrefs: function (rawPrefs) {
+      return resolvePaletteForPrefs(rawPrefs, false);
     },
     applyImportedPrefs: function (nextRaw) {
       prefs = sanitizePrefs(nextRaw);
       applyAll();
       if (shadowRoot) syncControlsToUI();
       persistPrefs();
+    },
+    updatePrefs: function (patch) {
+      if (!patch || typeof patch !== "object") return;
+      updatePref(patch);
+      if (shadowRoot) syncControlsToUI();
     },
     persistWorkspaceMirror: function () {
       persistPrefs();
@@ -7105,9 +7179,15 @@
     ensureSidebarSplitButton();
     startOverlayGuard();
     syncFromBackendConfig();
-    loadLinuxDmabufState();
     loadSplitViewState();
-    loadCustomWallpaperFromBackend();
+    // Skip disk/base64 IPC at startup when user has no custom wallpaper saved
+    let knownNoBg = false;
+    try {
+      knownNoBg = localStorage.getItem("barda_has_custom_bg") === "0";
+    } catch (_) {}
+    if (!knownNoBg) {
+      loadCustomWallpaperFromBackend();
+    }
   }
 
   applyThemeAndLayout();
